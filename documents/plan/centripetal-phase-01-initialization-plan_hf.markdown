@@ -122,11 +122,14 @@ review. The emulator validates configuration, structure, and interaction only.
     systems stay decoupled.
   - `HandTracking` initializes and starts inside a system and maintains one
     truth that consumers query.
-- `.gitignore` additionally excludes `.screenshots/`, `documents-plan/`,
-  `art-assets/`, `.trae/`, `.kotlin/`, and `.pico-env.json`.
+- At handoff time, `.gitignore` additionally excluded `.screenshots/`,
+  `documents-plan/`, `art-assets/`, `.trae/`, `.kotlin/`, and `.pico-env.json`.
   `PICO-SPATIAL-AGENTIC-TOOLS.AGENTS.md` and `AGENTS.md` are intentionally
-  tracked. Note: this handoff file lives in the ignored `documents-plan/`
-  directory and was force-added (`git add -f`) so it can travel with the repo.
+  tracked. This handoff originally lived in the ignored `documents-plan/`
+  directory and was force-added (`git add -f`) so it could travel with the repo.
+- Current location (updated 2026-12-11): both Phase 01 documents were restored
+  from history and now live under the normally tracked `documents/plan/`
+  directory; no force-add is required anymore.
 
 ## 8. Acceptance Against Plan Section 9
 

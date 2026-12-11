@@ -3,7 +3,8 @@
 ## 1. Document Status
 
 - Phase: 01 - project initialization and welcome screen
-- Status: planned, not implemented
+- Status: completed, agent-verified, and human-accepted (2026-12-11); see the
+  companion handoff `centripetal-phase-01-initialization-plan_hf.markdown`
 - Workspace: `/Users/bytedance/Documents/ApexMR`
 - Target platform: PICO Spatial SDK
 - Target SDK line: 6.2
@@ -47,7 +48,7 @@ content directories:
 ApexMR/
 ├── app/                         # Generated Spatial SDK application module
 ├── spatial-editor-content/      # PICO Spatial Editor projects and scene content
-├── documents-plan/              # Plans, specifications, and handoff documents
+├── documents/plan/              # Plans, specifications, and handoff documents
 │   └── centripetal-phase-01-initialization-plan.md
 ├── art-assets/                  # Source art, textures, audio, and exported assets
 ├── gradle/
@@ -59,7 +60,7 @@ ApexMR/
 Directory responsibilities:
 
 - `spatial-editor-content/`: editable Spatial Editor source content only.
-- `documents-plan/`: planning and implementation documentation.
+- `documents/plan/`: planning and implementation documentation.
 - `art-assets/`: original art sources and reusable exported assets.
 - `app/`: generated application code and runtime resources.
 
