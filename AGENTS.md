@@ -1,6 +1,6 @@
 # RULES
 
-- 3D 内容的管理，通过 `ViewModel` 管理 `NamedRepository` 注入。
+- 3D 内容的管理，通过 `ViewModel` 持有并注入 Repository（例如管理摩托资产注入的 `MotoRepository`）。
 - 3D 内容的驱动，由 `ECS` 管理，不得直接在 `Compose` 中驱动。
 - 使用 ECS 架构时注意 `TESS` 原则，即 `thin command, explicit state, single truth, simple system`，system 注意解耦。
 - `HandTracking` 直接在 system 中初始化并 start，维护一份 `truth`，需要者 query。

@@ -33,8 +33,9 @@ google-services.json
 # Android Profiling
 *.hprof
 
-# Local working directories
+# Local working and planning directories
 .screenshots/
+documents-plan/
 art-assets/
 
 # Agent / tooling generated and machine-local files
