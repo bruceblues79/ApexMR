@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="690" viewBox="0 0 1280 690" role="img" aria-labelledby="title desc">
+  <title id="title">Phantom E1 · 01 号试车场 回线环</title>
+  <desc id="desc">概念俯视图。顺着直道向右，进入第一个右弯，再经过长左弯和出弯缓弯回到起终点。右弯外侧缓冲区可以骑回，内侧用护栏与土堤隔断抄近路。</desc>
+  <defs>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" fill="none" stroke="#203142" stroke-width="1"/></pattern>
+    <pattern id="runoff" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(35)"><rect width="12" height="12" fill="#164350"/><path d="M0 0V12" stroke="#3c8190" stroke-width="4"/></pattern>
+    <path id="track" d="M210 190H648 C741 190 788 242 788 304 C788 366 744 397 689 386 C628 374 608 393 578 441 C546 494 482 512 413 504 L249 482 C175 472 129 425 114 370 C96 308 113 240 155 211 C173 199 190 190 210 190Z"/>
+    <path id="infield" d="M220 248H650Q692 248 714 277Q744 310 689 325C603 301 538 337 505 401C486 427 453 429 421 425L249 404C199 398 164 374 151 337C139 305 160 248 220 248Z"/>
+    <marker id="direction" markerWidth="14" markerHeight="14" refX="12" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L14 7L0 14Z" fill="#eef5fb"/></marker>
+    <style>
+      text{font-family:"PingFang SC","Noto Sans CJK SC",sans-serif;fill:#edf4f9}
+      .k{font-size:14px;letter-spacing:2px;fill:#8fd8ed}.body{font-size:17px;fill:#bccee0}.muted{font-size:14px;fill:#a1b6c9}.label{font-size:17px;font-weight:600}.gate{stroke:#e7d189;stroke-width:3;stroke-dasharray:5 4}.arrow{stroke:#eef5fb;stroke-width:3;marker-end:url(#direction)}
+    </style>
+  </defs>
+  <rect width="1280" height="690" fill="#0c1724"/>
+  <text x="52" y="46" class="k">PHANTOM E1 / FREE PRACTICE</text>
+  <text x="52" y="89" font-size="34" font-weight="700">01 号试车场 · 回线环</text>
+  <text x="1228" y="86" text-anchor="end" class="muted">概念俯视 · 非比例</text>
+  <rect x="52" y="116" width="856" height="470" rx="16" fill="url(#grid)" stroke="#31475b"/>
+  <rect x="930" y="116" width="298" height="470" rx="16" fill="#132436" stroke="#31475b"/>
+  <path d="M715 166C812 173 863 230 866 298C869 365 833 423 753 447L727 403C787 385 813 349 812 302C810 246 778 210 710 201Z" fill="url(#runoff)" stroke="#4d9bac" stroke-width="2"/>
+  <use href="#track" fill="none" stroke="#b3c7d6" stroke-width="55"/>
+  <use href="#track" fill="none" stroke="#2d4054" stroke-width="51"/>
+  <use href="#track" fill="none" stroke="#7d90a1" stroke-width="1.6" stroke-dasharray="9 11"/>
+  <use href="#infield" fill="#2b2930" stroke="#774c35" stroke-width="16"/>
+  <use href="#infield" fill="none" stroke="#edab6d" stroke-width="4" stroke-linecap="round" stroke-dasharray="12 5"/>
+  <path d="M245 163V217" stroke="#eef5fb" stroke-width="5" stroke-dasharray="6 3"/>
+  <path d="M760 305H868M551 424L606 461M227 444L217 509" class="gate"/>
+  <g class="arrow"><path d="M483 190H517"/><path d="M785 250L788 274"/><path d="M585 430L572 448"/><path d="M185 455L168 444"/><path d="M113 291L123 269"/></g>
+  <path d="M820 271Q829 292 829 314Q829 366 781 399L748 402" fill="none" stroke="#8de5f2" stroke-width="3" stroke-dasharray="7 5" marker-end="url(#direction)"/>
+  <path d="M540 161v-10m34 10v-10m34 10v-10" stroke="#8fd8ed" stroke-width="4"/>
+  <text x="245" y="150" text-anchor="middle" class="label">起终点</text>
+  <text x="438" y="150" class="muted">A 制动直道</text>
+  <text x="741" y="151" class="label">B T1 右弯</text>
+  <text x="832" y="212" class="muted">入口</text>
+  <path d="M839 219L829 230" stroke="#8de5f2" stroke-width="2"/>
+  <text x="815" y="330" class="label">G1</text>
+  <text x="757" y="470" class="muted">外侧缓冲 · 回原弯</text>
+  <text x="616" y="462" class="label">G2</text>
+  <text x="553" y="515" class="label">C T2 长左弯</text>
+  <text x="202" y="533" class="label">G3</text>
+  <text x="142" y="560" class="label">D T3 缓弯 · 出弯开油</text>
+  <text x="359" y="306" class="label">土堤与护栏阻断跨区捷径</text>
+  <path d="M432 286V265" stroke="#edab6d" stroke-width="2"/>
+  <text x="956" y="155" class="k">怎么读这张图</text>
+  <path d="M957 189H984" class="arrow"/><text x="998" y="195" class="body">正向行驶</text>
+  <rect x="956" y="213" width="30" height="15" rx="2" fill="url(#runoff)" stroke="#4d9bac"/><text x="998" y="227" class="body">可骑外侧缓冲带</text>
+  <path d="M956 253H986" stroke="#edab6d" stroke-width="4" stroke-dasharray="9 4"/><text x="998" y="259" class="body">可见隔断与碰撞面</text>
+  <path d="M956 285H986" class="gate"/><text x="998" y="291" class="body">计圈检查门</text>
+  <path d="M956 319H1202" stroke="#31475b"/>
+  <text x="956" y="356" class="label">跑宽了，还能救回来</text>
+  <text x="956" y="389" class="body">G1 覆盖主路与缓冲带。</text>
+  <text x="956" y="418" class="body">沿原弯骑回，耗时照算。</text>
+  <text x="956" y="474" class="label">非法跨区或漏门不计成绩</text>
+  <text x="956" y="506" class="body">正向依序过 G1 → G2 → G3，</text>
+  <text x="956" y="535" class="body">再到起终点结算。</text>
+  <path d="M52 619H1228" stroke="#31475b"/>
+  <text x="52" y="651" class="muted">练习节奏：刹车 → 压车 → 回线 → 单手接管 → 出弯开油</text>
+  <text x="1228" y="651" text-anchor="end" class="muted">灰盒设计 / v0.2</text>
+</svg>

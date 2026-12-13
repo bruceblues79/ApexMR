@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="2160" viewBox="0 0 1600 2160">
+<title>Phantom E1 控把与压车机制设计图</title>
+<desc>对应概念主稿 v1.7 的当前机制图。机械关系、获取与维持握持、双车反馈及首轮自由练习方向已确认；几何求解、仲裁、参数与实机体验待验证。图形非比例，不是生产模型。</desc>
+<defs>
+ <style>text{font-family:'PingFang SC','Noto Sans CJK SC',sans-serif;fill:#e8eef7} .h{font-size:29px;font-weight:600}.t{font-size:23px}.s{font-size:20px;fill:#aebdd1}.tiny{font-size:18px;fill:#aebdd1}.cyan{fill:#56dfd0}.gold{fill:#ffd080}.line{stroke:#56dfd0;stroke-width:5;fill:none;stroke-linecap:round;stroke-linejoin:round}.ghost{stroke:#ffd080;stroke-width:4;fill:none;stroke-dasharray:9 7}.grid{stroke:#27384f;stroke-width:1}.card{fill:#111e30;stroke:#2b3e57;stroke-width:1.5}</style>
+ <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10" fill="#56dfd0"/></marker>
+ <marker id="amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10" fill="#ffd080"/></marker>
+ <g id="bikeFront"><path d="M-16 0 L-16 -65 Q-30 -96 -44 -146 L-36 -214 L-58 -251 L-32 -293 L32 -293 L58 -251 L36 -214 L44 -146 Q30 -96 16 -65 L16 0Z" fill="#203e50" stroke="#56dfd0" stroke-width="4"/><path d="M0 0V-72 M-32 -293L-72 -315H-106 M32 -293L72 -315H106" class="line"/><rect x="-14" y="-68" width="28" height="68" rx="9" fill="#0b1422" stroke="#56dfd0" stroke-width="3"/><circle cx="-106" cy="-315" r="9" fill="#56dfd0"/><circle cx="106" cy="-315" r="9" fill="#56dfd0"/></g>
+</defs>
+<rect width="1600" height="2160" fill="#08121f"/>
+<text x="64" y="60" class="s" letter-spacing="4">PHANTOM E1 / CURRENT CONTROL DESIGN</text>
+<text x="64" y="112" font-size="43" font-weight="650">控把与压车：让合法动作持续跟手</text>
+<text x="64" y="153" class="t">当前依据：概念主稿 v1.7｜首轮自由练习｜方向已确认，算法与实机参数待验证。</text>
+<circle cx="1072" cy="57" r="7" fill="#56dfd0"/><text x="1090" y="64" class="s">青色：受控车 / 交互几何</text>
+<circle cx="1072" cy="91" r="7" fill="#ffd080"/><text x="1090" y="98" class="s">金色：物理轮廓 / 误差标注</text>
+
+<rect x="48" y="187" width="1504" height="400" rx="20" class="card"/>
+<text x="76" y="230" class="h">01　两种运动，共用一套机械结构</text>
+<text x="1190" y="230" class="s">已确认方向 · 图形非比例</text>
+<path d="M790 256V559" class="grid"/>
+<text x="82" y="278" class="t cyan">转把 δ｜俯视示意</text>
+<g transform="translate(285 415)">
+ <path d="M0 95V-110" stroke="#778da6" stroke-width="2" stroke-dasharray="6 6"/>
+ <path d="M-34 91L-57 -19L-34 -107L34 -107L57 -19L34 91Z" fill="#203e50" stroke="#607b94" stroke-width="3"/>
+ <path d="M-112 0H112" stroke="#607b94" stroke-width="4" stroke-dasharray="6 6"/>
+ <g transform="rotate(-23)"><path d="M-115 0H115M0 0V-72" class="line"/><circle cx="-115" r="10" fill="#56dfd0"/><circle cx="115" r="10" fill="#56dfd0"/></g>
+ <circle r="8" fill="#e8eef7"/><path d="M73 0A73 73 0 0 0 67 -29" class="line" marker-end="url(#arrow)"/>
+ <text x="84" y="-43" class="t cyan">δ</text><text x="-33" y="-122" class="tiny">车头方向</text>
+</g>
+<text x="460" y="347" class="t">车把相对车身转向</text>
+<text x="460" y="388" class="s">固定机械轴；转角有限</text>
+<text x="460" y="425" class="s">握点按结构沿轨迹运动</text>
+<text x="460" y="476" class="s">真实转向轴有倾角时，</text>
+<text x="460" y="507" class="s">握点也可能发生高度变化。</text>
+<text x="815" y="278" class="t cyan">压车 φ｜正视示意</text>
+<path d="M830 526H1196" stroke="#778da6" stroke-width="2"/>
+<g transform="translate(1015 521) scale(.64)"><path d="M0 0V-353" stroke="#607b94" stroke-width="3" stroke-dasharray="7 7"/><g transform="rotate(20)"><use href="#bikeFront"/></g><path d="M0 -97 A97 97 0 0 1 33 -91" class="line" marker-end="url(#arrow)"/></g>
+<text x="1062" y="450" class="t cyan">φ</text>
+<text x="1203" y="347" class="t">拖拽整车倾斜</text>
+<text x="1203" y="388" class="s">车把随车身一起倾斜</text>
+<text x="1203" y="425" class="s">相对车身无独立横滚</text>
+<text x="1203" y="476" class="s">倾斜支点与尺寸固定；</text>
+<text x="1203" y="507" class="s">具体支点模型仍需确定。</text>
+<text x="82" y="560" class="s">双手高低与前后关系联合解释；不能把转向造成的高度变化再重复算成压车。</text>
+
+<rect x="48" y="607" width="1504" height="443" rx="20" class="card"/>
+<text x="76" y="651" class="h">02　获取检查当前握点，维持检查连续合法匹配</text>
+<text x="1100" y="685" class="s">方向已确认 · 求解与参数待验证</text>
+<g transform="translate(95 700)">
+ <path d="M0 236H395M20 260V5" class="grid"/>
+ <path d="M60 196Q106 78 258 31Q315 87 348 166Q238 174 130 240Z" fill="#56dfd0" fill-opacity=".08" stroke="#537d87" stroke-width="2"/>
+ <path d="M61 196Q152 95 321 120" class="line"/>
+ <path d="M126 240Q169 106 258 31" stroke="#86a9cf" stroke-width="3" fill="none"/>
+ <circle cx="176" cy="129" r="9" fill="#56dfd0"/><circle cx="212" cy="98" r="10" fill="#e8eef7"/>
+ <path d="M184 121L205 104" stroke="#ffd080" stroke-width="3" marker-start="url(#amber)" marker-end="url(#amber)"/>
+ <text x="229" y="97" class="s">真实手 h</text><text x="178" y="161" class="s cyan">匹配握点 H(q)</text>
+ <text x="21" y="295" class="s">固定一个角 → 曲线；两个角可变 → 通常为曲面</text>
+</g>
+<text x="565" y="714" class="t">A　首次获取 / 松手后重抓</text>
+<text x="595" y="754" class="s">靠近当前可见握点 → 距离合格 → 攥握且追踪有效</text>
+<text x="595" y="788" class="s">不能在曲面远处攥拳，就把车召回手边。</text>
+<path d="M595 813H1460" class="grid"/>
+<text x="565" y="851" class="t">B　已握持时：先解释连续合法运动</text>
+<text x="595" y="891" class="s">上一有效姿态 → 连续、受限地匹配当前手位 → 检查离轨误差</text>
+<text x="595" y="925" class="s">攥握、追踪、误差与连续性满足 → 合法姿态积极跟手</text>
+<text x="595" y="967" class="s">越机械极限：停在边界并保留误差；松手立即退出该手控制。</text>
+<text x="82" y="1024" class="tiny">曲面仅为概念示意：未生成实际车体 H(φ,δ)，可能多解或退化；禁止任意平移、伸缩、改轴和跳分支吸附。</text>
+
+<rect x="48" y="1070" width="1504" height="329" rx="20" class="card"/>
+<text x="76" y="1114" class="h">03　受控车跟手，轮廓车反馈物理结果</text>
+<g transform="translate(243 1325) scale(.48)">
+ <g transform="translate(86 0) rotate(8)"><path d="M-16 0L-16 -65L-44 -146L-36 -214L-58 -251L-32 -293H32L58 -251L36 -214L44 -146L16 -65L16 0ZM-32 -293L-72 -315H-106M32 -293L72 -315H106" class="ghost"/></g>
+ <g transform="rotate(23)"><use href="#bikeFront"/></g>
+</g>
+<text x="82" y="1366" class="s">同一参考、对应比例，显示姿态与位置偏差</text>
+<rect x="572" y="1150" width="254" height="77" rx="12" fill="#163d43"/>
+<text x="600" y="1182" class="t cyan">合法手势 → 受控车</text><text x="600" y="1211" class="tiny">积极响应操作姿态</text>
+<path d="M838 1188H918" class="line" marker-end="url(#arrow)"/>
+<rect x="932" y="1150" width="270" height="77" rx="12" fill="#373021"/>
+<text x="956" y="1182" class="t gold">输入 → 物理轮廓车</text><text x="956" y="1211" class="tiny">速度、惯性、抓地、接地</text>
+<path d="M1066 1238V1274H700V1238" class="line" marker-end="url(#arrow)"/>
+<text x="759" y="1308" class="s">玩家观察偏差，修正倾角、转向、油刹</text>
+<text x="1230" y="1178" class="s">每手独立资格</text>
+<text x="1230" y="1216" class="s">两手有效 → 双控</text>
+<text x="1230" y="1250" class="s">一手有效 → 单控</text>
+<text x="1230" y="1284" class="s">均无效 → 无控</text>
+<text x="572" y="1366" class="tiny">模拟结果决定轨迹；碰撞 / 计分统一物理依据为设计建议，判据待定。无控不等于必摔。</text>
+
+<rect x="48" y="1419" width="1504" height="289" rx="20" class="card"/>
+<text x="76" y="1463" class="h">04　首轮自由练习：主动驾驶，用记录验证反馈</text>
+<path d="M790 1490V1677" class="grid"/>
+<text x="82" y="1512" class="t cyan">驾驶闭环</text>
+<text x="82" y="1552" class="s">车辆模拟产生轨迹，道路相对运动反馈；玩家适应弯道。</text>
+<text x="82" y="1590" class="s">及时适当修正可挽回滑移；未摔车出界可骑回。</text>
+<text x="82" y="1628" class="s">摔车后附近赛道静止复位，继续跑，损失时间保留。</text>
+<text x="82" y="1666" class="s">不根据道路自动转向；摔车不翻转环境或强制视角滚转。</text>
+<text x="815" y="1512" class="t cyan">Debug 与录制</text>
+<text x="815" y="1552" class="s">轨迹可开关；握把局部物体取得实际控制才变色。</text>
+<text x="815" y="1590" class="s">显示左右食指弯曲值；完整资格含距离、攥握、追踪。</text>
+<text x="815" y="1628" class="s">点击开始录制，再次点击停止保存；结合体验分析记录。</text>
+<text x="815" y="1666" class="s">储能、爆能与正式竞赛为后续范围。</text>
+<rect x="48" y="1728" width="1504" height="289" rx="20" class="card"/>
+<text x="76" y="1772" class="h">05　环境相对运动：位置反向位移，航向绕 Y-up 反向旋转</text>
+<path d="M790 1799V1986" class="grid"/>
+<text x="82" y="1821" class="t cyan">模拟车身航向 ψ 与速度方向分开</text>
+<text x="82" y="1861" class="s">环境位移取模拟位置 p；反向旋转取车身航向 ψ。</text>
+<text x="82" y="1899" class="s">侧滑保留横向位移；转把 δ 不直接旋转环境。</text>
+<text x="82" y="1937" class="s">不继承车身横滚 / 俯仰；真实头部与手位独立。</text>
+<text x="82" y="1975" class="s">物理在赛道世界 W；显示在固定驾驶空间 D。</text>
+<text x="815" y="1821" class="t cyan">当前显示方案 · 具体实现待验证</text>
+<text x="815" y="1861" class="s">x_D = a_D + R_y(−ψ) · (x_W − p_W)</text>
+<text x="815" y="1899" class="s">先减位置，再反向旋转，加固定显示锚点 a。</text>
+<text x="815" y="1937" class="s">绕车辆参考点旋转；环境、远景、轨迹同一变换。</text>
+<text x="815" y="1975" class="s">不二次变换手位 / 受控握点；时间快照一致。</text>
+<text x="64" y="2059" class="s">待验证：几何求解与仲裁 · 可达性 · 车辆模型 · 环境映射及旋转舒适性</text>
+<text x="64" y="2095" class="s">待确定：复位触发方式 · 练习结束与成绩规则 · Debug 参数与录制字段</text>
+<text x="64" y="2133" class="tiny">2026-12-13 · 当前机制图 / 概念 v1.7 · 正视图为前轮与车身截面；曲面为示意。图文通过不等于运行验收。</text>
+</svg>
