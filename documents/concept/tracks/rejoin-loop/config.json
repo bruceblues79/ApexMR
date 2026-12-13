@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "trackId": "rejoin-loop",
+  "displayName": "01 号试车场 · 回线环",
+  "layoutStatus": "graybox_candidate",
+  "layout": {
+    "closedLoop": true,
+    "startPose": { "xM": 0, "yM": 0, "zM": 0, "yawDeg": 0 },
+    "roadWidthM": 11,
+    "rideableShoulderWidthMPerSide": 1.5,
+    "segments": [
+      { "id": "main-straight", "type": "straight", "lengthM": 240 },
+      { "id": "t1-right", "type": "arc", "radiusM": 60, "sweepDeg": 180 },
+      { "id": "t1-t2-link", "type": "straight", "lengthM": 52 },
+      { "id": "t2-left", "type": "arc", "radiusM": 65, "sweepDeg": -40 },
+      { "id": "t2-link", "type": "straight", "lengthM": 32 },
+      { "id": "t2-unwind", "type": "arc", "radiusM": 65, "sweepDeg": 40 },
+      { "id": "back-straight", "type": "straight", "lengthM": 79.924188561 },
+      { "id": "t3-sweeper", "type": "arc", "radiusM": 85.491712952, "sweepDeg": 180 }
+    ]
+  },
+  "rendering": {
+    "roadAssetPolicy": "matching_block_else_generated_glb"
+  },
+  "runoffZones": [
+    {
+      "id": "t1-rejoin",
+      "segmentId": "t1-right",
+      "side": "left",
+      "fromFraction": 0,
+      "toFraction": 1,
+      "taperInM": 20,
+      "taperOutM": 20,
+      "extraWidthM": 15,
+      "surfaceId": "runoff",
+      "lapEligible": true
+    }
+  ],
+  "barriers": [
+    {
+      "id": "closed-infield",
+      "path": "closed_centerline_offset",
+      "side": "right",
+      "centerlineOffsetM": 8,
+      "visualStyle": "guardrail_berm",
+      "blocking": true,
+      "countsAsForbiddenBoundary": true
+    }
+  ],
+  "markers": [
+    { "id": "brake-120", "type": "brake_board", "segmentId": "main-straight", "distanceM": 120, "label": "120", "side": "left" },
+    { "id": "brake-80", "type": "brake_board", "segmentId": "main-straight", "distanceM": 160, "label": "80", "side": "left" },
+    { "id": "brake-40", "type": "brake_board", "segmentId": "main-straight", "distanceM": 200, "label": "40", "side": "left" }
+  ],
+  "timing": {
+    "ranking": "personal_best_valid_lap",
+    "startFinish": { "segmentId": "main-straight", "fraction": 0.1 },
+    "orderedGates": [
+      { "id": "G1", "segmentId": "t1-right", "fraction": 0.5 },
+      { "id": "G2", "segmentId": "t2-left", "fraction": 0.75 },
+      { "id": "G3", "segmentId": "back-straight", "fraction": 0.75 }
+    ],
+    "crossingDirection": "forward",
+    "gateSpan": "full_lap_eligible_width",
+    "invalidateOnForbiddenBoundaryCrossing": true
+  },
+  "spawn": { "segmentId": "main-straight", "distanceM": 6, "lateralOffsetM": 0 }
+}
