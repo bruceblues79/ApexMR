@@ -1,0 +1,59 @@
+{
+  "contractVersion": 1,
+  "packageName": "com.apexmr.centripetal",
+  "components": [
+    {
+      "contractId": "attachment:f7d8f8abfca24f20",
+      "semanticAnchor": "f7d8f8abfca24f20",
+      "kind": "attachment",
+      "source": {
+        "file": "app/src/main/java/com/apexmr/centripetal/stage/MainStage.kt",
+        "line": 54,
+        "endLine": 54,
+        "symbol": "WelcomeStage"
+      },
+      "semanticId": "centripetal.welcome",
+      "label": "Welcome",
+      "runtimeSelector": {
+        "semanticId": "centripetal.welcome"
+      },
+      "stateSources": [
+        "value"
+      ],
+      "actions": [],
+      "binding": {
+        "kind": "spatial",
+        "ownerExpression": "panel",
+        "sdkComponentDeclaration": true,
+        "sdkActionRegistration": true
+      }
+    },
+    {
+      "contractId": "attachment:97f6f88fab4b33be",
+      "semanticAnchor": "97f6f88fab4b33be",
+      "kind": "attachment",
+      "source": {
+        "file": "app/src/main/java/com/apexmr/centripetal/stage/MainStage.kt",
+        "line": 90,
+        "endLine": 90,
+        "symbol": "PracticeStage"
+      },
+      "semanticId": "centripetal.whitebox.controls",
+      "label": "Whitebox controls",
+      "runtimeSelector": {
+        "semanticId": "centripetal.whitebox.controls"
+      },
+      "stateSources": [
+        "value"
+      ],
+      "actions": [],
+      "binding": {
+        "kind": "spatial",
+        "ownerExpression": "panel",
+        "sdkComponentDeclaration": true,
+        "sdkActionRegistration": true
+      }
+    }
+  ],
+  "unresolved": []
+}

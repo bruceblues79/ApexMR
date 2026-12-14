@@ -15,17 +15,8 @@ import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.material.backgroundMaterial
 import com.pico.spatial.ui.platform.Material
 
-/** Attachment entity id of the single spatial panel hosted by MainStage. */
-const val WELCOME_SCREEN_PANEL_ID = "WelcomeScreen"
-
-/**
- * The only spatial panel in the application.
- *
- * It is a large primary panel whose content is a single interactive button.
- * Phase 01: the button only shows its normal interaction state and performs no navigation.
- */
 @Composable
-fun WelcomeScreen() {
+fun WelcomeScreen(onEnter: () -> Unit) {
     Box(
         modifier =
             Modifier
@@ -34,11 +25,7 @@ fun WelcomeScreen() {
                 .backgroundMaterial(true, Material.Regular),
         contentAlignment = Alignment.Center,
     ) {
-        Button(
-            onClick = {
-                // Phase 01: visual interaction state only; no navigation yet.
-            }
-        ) {
+        Button(onClick = onEnter) {
             Text(text = stringResource(R.string.lets_rider))
         }
     }

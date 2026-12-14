@@ -4,7 +4,7 @@
 
 当前先做 **自由练习**。先看 [01 号试车场 · 回线环](concept/phantom-e1-practice-circuit.md)及[俯视图](concept/phantom-e1-practice-circuit.svg)。其中五条驾驶规则优先于 v1.7 主稿和旧机制图的冲突内容；主稿仍供查阅其余背景和原有约束。
 
-下一阶段按 [Phase 02 白模验证计划](plan/centripetal-phase-02-whitebox-plan.md)推进：用 Editor 定义车辆几何，RD 先在两套白模上验证加载和 ECS，再替换成正式车把资产。
+下一阶段按 [Phase 02 白模验证计划](plan/centripetal-phase-02-whitebox-plan.md)推进：RD 先用代码白模验证车辆几何、运行时绑定和 ECS；用户交付 Editor 资产后，再单独验证真实包加载和车把换模。
 
 | 文件 | 用途与状态 |
 | --- | --- |
@@ -16,7 +16,9 @@
 | [v1.7 机制图 SVG](concept/phantom-e1-control-design.svg) / [PNG 预览](concept/phantom-e1-control-design.svg.png) | 历史机制图；双车、油刹和计圈的相冲突处以试车场方案为准 |
 | [Phase 01 初始化计划](plan/centripetal-phase-01-initialization-plan.md) | 已完成的工程初始化基线，供查阅工程配置与范围 |
 | [Phase 01 交接](plan/centripetal-phase-01-initialization-plan_hf.markdown) | 记录 2026-12-11 初始化和欢迎屏的交付及验收；不代表当前完整游戏状态 |
-| [Phase 02 白模验证计划](plan/centripetal-phase-02-whitebox-plan.md) | 下一阶段，待实施；Editor 节点契约、RD／美术交接顺序和 Swan 验收 |
+| [Phase 02 白模验证计划](plan/centripetal-phase-02-whitebox-plan.md) | 车辆节点契约、代码白模、资产交接和 Swan 验收 |
+| [P2-A 白模交接](plan/centripetal-phase-02a-whitebox-handoff.md) | 模拟器验收证据与几何契约 |
+| [P2-B 启动提示词](prompt/phase-02b-kickoff.md) | 静止把台与第二套白模的下一会话入口 |
 
 `concept/` 管设计，`plan/` 管工程计划与交接；白模验证结果用于收敛自由练习的后续实施范围。
 
