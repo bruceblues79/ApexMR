@@ -1,23 +1,44 @@
 package com.apexmr.centripetal.stage
 
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.apexmr.centripetal.R
+import com.apexmr.centripetal.practice.BASE_GRIP_WIDTH
+import com.apexmr.centripetal.practice.BenchMode
+import com.apexmr.centripetal.practice.HAND_PERMISSION
+import com.apexmr.centripetal.practice.HandTrackingSystem
+import com.apexmr.centripetal.practice.NARROW_GRIP_WIDTH
 import com.apexmr.centripetal.practice.MotoPoseSystem
+import com.apexmr.centripetal.practice.MotoControlSystem
 import com.apexmr.centripetal.practice.MotoRepository
 import com.apexmr.centripetal.practice.MotoViewModel
+import com.apexmr.centripetal.practice.RecordingState
+import com.apexmr.centripetal.practice.RECORDING_SECONDS
 import com.apexmr.centripetal.ui.WelcomeScreen
 import com.pico.spatial.core.ecs.AccessibilityComponent
 import com.pico.spatial.core.ecs.TransformComponent
@@ -28,6 +49,8 @@ import com.pico.spatial.ui.foundation.content.SpatialView
 import com.pico.spatial.ui.foundation.content.setAccessibilityActions
 import com.pico.spatial.ui.foundation.dsl.registerSystem
 import com.pico.spatial.ui.foundation.dsl.unregisterSystem
+import com.pico.spatial.ui.foundation.material.backgroundMaterial
+import com.pico.spatial.ui.platform.Material
 
 private const val WELCOME_SCREEN_PANEL_ID = "WelcomeScreen"
 
@@ -64,27 +87,55 @@ private fun WelcomeStage(onEnter: () -> Unit) {
 
 @Composable
 private fun PracticeStage(onExit: () -> Unit) {
+    val context = LocalContext.current
     val store = remember { ViewModelStore() }
     val model = remember(store) {
         ViewModelProvider.create(store, viewModelFactory {
-            initializer { MotoViewModel(MotoRepository()) }
+            initializer { MotoViewModel(MotoRepository(context.applicationContext.filesDir)) }
         })[MotoViewModel::class]
     }
     var mountError by remember { mutableStateOf<String?>(null) }
+    var permissionDenied by remember { mutableStateOf(false) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        permissionDenied = !it
+        if (it) model.setMode(BenchMode.LIVE)
+    }
+    val status by model.status.collectAsState()
+    val recording by model.recording.collectAsState()
+    DisposableEffect(model, lifecycle) {
+        model.foreground(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) model.foreground(true)
+            if (event == Lifecycle.Event.ON_PAUSE) model.foreground(false)
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            model.foreground(false)
+        }
+    }
     DisposableEffect(store) {
+        registerSystem<HandTrackingSystem>()
+        registerSystem<MotoControlSystem>()
         registerSystem<MotoPoseSystem>()
         onDispose {
             try {
                 store.clear()
             } finally {
                 unregisterSystem<MotoPoseSystem>()
+                unregisterSystem<MotoControlSystem>()
+                unregisterSystem<HandTrackingSystem>()
             }
         }
     }
     SpatialView(
         initial = { content, attachments ->
             attachments.entity(id = "PracticeControls")?.let { panel ->
-                panel.components[TransformComponent::class.java]?.setPosition(Vector3(0f, 1.58f, -1.50f))
+                panel.components[TransformComponent::class.java]?.apply {
+                    setPosition(Vector3(0f, 1.54f, -1.50f))
+                    scaleVector = Vector3(1.25f, 1.25f, 1.25f)
+                }
                 panel.components.set(AccessibilityComponent(label = "Whitebox controls", value = ""))
                 content.addEntity(panel)
                 content.setAccessibilityActions(panel, "centripetal.whitebox.controls") {}
@@ -93,18 +144,69 @@ private fun PracticeStage(onExit: () -> Unit) {
         },
         attachments = {
             AttachmentPanel(id = "PracticeControls") {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(
+                    modifier = Modifier.clip(RoundedCornerShape(24.dp))
+                        .backgroundMaterial(true, Material.Regular).padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(onClick = {
+                            if (status.width != BASE_GRIP_WIDTH || mountError != null)
+                                mountError = model.selectWidth(BASE_GRIP_WIDTH)
+                        }) { Text("64 cm") }
+                        Button(onClick = {
+                            if (status.width != NARROW_GRIP_WIDTH || mountError != null)
+                                mountError = model.selectWidth(NARROW_GRIP_WIDTH)
+                        }) { Text("54 cm") }
+                        Button(onClick = {
+                            model.leave()
+                            onExit()
+                        }) { Text(stringResource(R.string.practice_exit)) }
+                    }
                     val failure = mountError
-                    if (failure == null) {
-                        Button(onClick = model::replay) {
-                            Text(stringResource(R.string.practice_replay))
+                    if (failure != null) {
+                        Text(failure)
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Button(onClick = { model.setMode(BenchMode.RIG_REPLAY) }) {
+                                Text(stringResource(R.string.practice_replay))
+                            }
+                            Button(onClick = { model.setMode(BenchMode.INPUT_REPLAY) }) { Text("Replay hand input") }
+                            Button(onClick = {
+                                if (context.checkSelfPermission(HAND_PERMISSION) == PackageManager.PERMISSION_GRANTED) {
+                                    permissionDenied = false
+                                    model.setMode(BenchMode.LIVE)
+                                } else permission.launch(HAND_PERMISSION)
+                            }) { Text("Use hands") }
                         }
-                    } else Text(failure)
-                    Button(onClick = {
-                        model.leave()
-                        onExit()
-                    }) {
-                        Text(stringResource(R.string.practice_exit))
+                        val mode = when (status.mode) {
+                            BenchMode.RIG_REPLAY -> "Rig check"
+                            BenchMode.INPUT_REPLAY -> "Hand input replay"
+                            BenchMode.LIVE -> "Live hands"
+                        }
+                        Text("$mode · " + if (status.width == BASE_GRIP_WIDTH) "64 cm" else "54 cm")
+                        if (status.mode == BenchMode.LIVE) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Button(onClick = model::toggleRecording,
+                                    enabled = recording != RecordingState.SAVING) {
+                                    Text(if (recording == RecordingState.RECORDING) "Stop & save" else "Record samples")
+                                }
+                                Text(when (recording) {
+                                    RecordingState.IDLE -> "Up to $RECORDING_SECONDS seconds"
+                                    RecordingState.RECORDING -> "Recording · up to $RECORDING_SECONDS seconds"
+                                    RecordingState.SAVING -> "Saving…"
+                                    RecordingState.SAVED -> "Recording saved"
+                                    RecordingState.FAILED -> "Could not save recording"
+                                })
+                            }
+                        }
+                        if (status.mode != BenchMode.RIG_REPLAY) {
+                            Text("L ${status.left.name.lowercase()} · index ${status.indexLeft ?: "—"}   " +
+                                "R ${status.right.name.lowercase()} · index ${status.indexRight ?: "—"}")
+                            Text("Throttle ${status.throttle}%   Brake ${status.brake}%" +
+                                if (status.awaitingZero) "   Return wrist to zero" else "")
+                        }
+                        if (permissionDenied) Text("Hand tracking permission was denied")
                     }
                 }
             }

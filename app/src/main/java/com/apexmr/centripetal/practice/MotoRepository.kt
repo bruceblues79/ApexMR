@@ -1,7 +1,10 @@
 package com.apexmr.centripetal.practice
 
 import android.util.Log
+import java.io.File
 import androidx.lifecycle.ViewModel
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import com.pico.spatial.core.container.SpatialViewContent
 import com.pico.spatial.core.ecs.Component
 import com.pico.spatial.core.ecs.Entity
@@ -12,6 +15,9 @@ import com.pico.spatial.core.ecs.resource.UnlitMaterial
 import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Vector3
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 internal const val MOTO_LOG = "MotoWhitebox"
 internal fun Meters.vector() = Vector3(x, y, z)
@@ -19,7 +25,6 @@ internal fun Vector3.meters() = Meters(x, y, z)
 internal fun Entity.transform() = checkNotNull(components[TransformComponent::class.java])
 private val xAxis = Meters(x = 1f)
 private val unitScale = Meters(1f, 1f, 1f)
-private val benchPosition = Meters(z = -1.05f)
 private fun Entity.subtree(): Sequence<Entity> = sequence {
     yield(this@subtree)
     for (child in getChildren()) yieldAll(child.subtree())
@@ -48,11 +53,25 @@ private fun MotoGeometry.rotation(node: Node, pose: MotoPose): Quat {
 
 internal class MotoViewModel(private val repository: MotoRepository) : ViewModel() {
     private var mounted: MountedMoto? = null
+    private var content: SpatialViewContent? = null
+    private var foreground = false
+    private val presentation = MutableStateFlow(BenchStatus())
+    val status = presentation.asStateFlow()
+    val recording = repository.recording.state.asStateFlow()
 
     fun enter(content: SpatialViewContent): String? {
-        leave()
+        this.content = content
+        return selectWidth(BASE_GRIP_WIDTH)
+    }
+
+    fun selectWidth(width: Float): String? {
+        val host = content ?: return null
+        mounted?.close()
+        mounted = null
+        presentation.value = BenchStatus(width = width)
         return try {
-            mounted = repository.mount(content)
+            mounted = repository.mount(host, width, presentation)
+            mounted?.rig?.setForeground(foreground)
             null
         } catch (failure: IllegalStateException) {
             Log.e(MOTO_LOG, "mount failed", failure)
@@ -60,9 +79,24 @@ internal class MotoViewModel(private val repository: MotoRepository) : ViewModel
         }
     }
 
-    fun replay() { mounted?.rig?.requestReplay = true }
+    fun setMode(mode: BenchMode) { mounted?.rig?.requestMode?.set(mode) }
+    fun toggleRecording() {
+        mounted?.rig?.requestRecordingToggle?.set(true)
+    }
+
+    fun foreground(active: Boolean) {
+        foreground = active
+        mounted?.rig?.let {
+            it.setForeground(active)
+            if (!active) {
+                it.requestRecordingToggle.set(false)
+                it.recording.stop()
+            }
+        }
+    }
 
     fun leave() {
+        content = null
         val previous = mounted
         mounted = null
         previous?.close()
@@ -71,28 +105,70 @@ internal class MotoViewModel(private val repository: MotoRepository) : ViewModel
     override fun onCleared() = leave()
 }
 
-internal class MotoRig(val geometry: MotoGeometry, val nodes: Map<Node, Entity>, private val placement: Entity) : Component() {
-    var requestReplay = true
-    var playbackTime = 0f
-    var lastCheckpoint = -1
-    var lastAppliedPose: MotoPose? = null
+internal class MotoRig(
+    val geometry: MotoGeometry,
+    val nodes: Map<Node, Entity>,
+    val placement: Entity,
+    val materials: Map<PartColor, UnlitMaterial>,
+    val status: MutableStateFlow<BenchStatus>,
+    val recording: GripRecording,
+) : Component() {
+    val requestMode = AtomicReference<BenchMode?>(BenchMode.RIG_REPLAY)
+    var mode = BenchMode.RIG_REPLAY
+    private val visibility = MutableStateFlow(BenchLifetime())
+    val lifetime = visibility.asStateFlow()
+    val session = BenchSession()
+    @Volatile var handInput: LiveHands? = null
+    val requestRecordingToggle = AtomicBoolean(false)
     override fun clone(): Component = error("A mounted motorcycle rig cannot be cloned")
 
-    fun apply(pose: MotoPose) {
+    fun setForeground(active: Boolean) {
+        visibility.update { old ->
+            if (old.foreground == active) old else BenchLifetime(active, old.generation + 1)
+        }
+    }
+}
+
+internal data class BenchLifetime(val foreground: Boolean = false, val generation: Long = 0)
+internal data class LiveHands(val generation: Long, val frame: HandFrame)
+
+internal fun MotoRig.applyPose(pose: MotoPose) {
         require(geometry.isLegal(pose)) { "Pose outside mechanical limits: $pose" }
         for (node in drivenNodes) {
             nodes.getValue(node).transform().quaternion = geometry.rotation(node, pose)
         }
     }
 
-    fun verify(pose: MotoPose): String {
+internal fun MotoRig.markGrip(side: HandSide, held: Boolean) {
+        val color = if (side == HandSide.LEFT) PartColor.LEFT else PartColor.RIGHT
+        materials.getValue(color).setBaseColor(if (held) Color4(0.22f, 0.94f, 0.44f, 1f) else color.rgba())
+    }
+
+private fun MotoRig.seatInStage() = nodes.getValue(Node.SEAT).convertPositionTo(
+        Vector3(0f, geometry.parts(Node.SEAT).single().size.y / 2f, 0f), null,
+    ).meters()
+
+internal fun MotoRig.alignSeatInStage() {
+        val root = nodes.getValue(Node.BIKE)
+        if (root.getParent()?.id == placement.id) return
+        val target = Meters(0f, geometry.seatSurfaceHeight, 0f)
+        val before = placement.convertPositionTo(
+            Meters(y = geometry.seatSurfaceHeight, z = geometry.offset(Node.SEAT).z).vector(), null,
+        ).meters()
+        val delta = placement.convertPositionFrom(target.vector(), null).meters() -
+            placement.convertPositionFrom(before.vector(), null).meters()
+        placement.transform().position = (placement.transform().position.meters() + delta).vector()
+        check(placement.addChild(root)) { "Cannot attach ${Node.BIKE.id} after seat alignment" }
+        Log.i(MOTO_LOG, "seat alignment beforeStage=$before localDelta=$delta")
+    }
+
+internal fun MotoRig.verify(pose: MotoPose): String {
         val root = nodes.getValue(Node.BIKE)
         val samples = mutableListOf<String>()
         check(root.getParent()?.id == placement.id) { "Wrong parent: ${Node.BIKE.id}" }
         val placementTransform = placement.transform()
         val placementPosition = placementTransform.position.meters()
-        check((placementPosition - benchPosition).length() < 0.001f &&
-            placementTransform.quaternion.equivalentCheck(Quat()) &&
+        check(placementTransform.quaternion.equivalentCheck(Quat()) &&
             (placementTransform.scaleVector.meters() - unitScale).length() < 0.001f) {
             "Wrong bench transform: whitebox_placement $placementPosition"
         }
@@ -133,6 +209,11 @@ internal class MotoRig(val geometry: MotoGeometry, val nodes: Map<Node, Entity>,
             }
         }
         if (pose == MotoPose()) {
+            val seatStage = seatInStage()
+            check((seatStage - Meters(y = geometry.seatSurfaceHeight)).length() < 0.005f) {
+                "Seat alignment mismatch in Stage: $seatStage"
+            }
+            samples += "seat_surface.stage=$seatStage"
             for (node in listOf(Node.FRONT, Node.REAR)) {
                 val bounds = nodes.getValue(node).getVisualBounds(root, recursive = true, enabledOnly = true)
                 val expected = geometry.parts(node).single().size
@@ -147,25 +228,20 @@ internal class MotoRig(val geometry: MotoGeometry, val nodes: Map<Node, Entity>,
         return samples.joinToString(";")
     }
 
-    private companion object {
-        val drivenNodes = listOf(Node.ROLL, Node.STEER, Node.LEFT_LEVER, Node.RIGHT_LEVER)
-    }
-}
+private val drivenNodes = listOf(Node.ROLL, Node.STEER, Node.LEFT_LEVER, Node.RIGHT_LEVER)
 
-internal class MotoRepository(private val geometry: MotoGeometry = MotoGeometry(0.64f)) {
-    fun mount(content: SpatialViewContent): MountedMoto {
+internal class MotoRepository(filesDir: File) {
+    val recording = GripRecording(filesDir)
+    fun mount(content: SpatialViewContent, width: Float, status: MutableStateFlow<BenchStatus>): MountedMoto {
+        val geometry = MotoGeometry(width)
         val placement = Entity().apply {
             setName("whitebox_placement")
-            transform().position = benchPosition.vector()
+            transform().position = geometry.benchPosition.vector()
         }
         val meshes = mutableMapOf<Pair<Meters, Boolean>, MeshResource>()
         val materials = mutableMapOf<PartColor, UnlitMaterial>()
+        val root = Entity()
         try {
-            val root = Entity()
-            if (!placement.addChild(root)) {
-                root.destroy()
-                error("Cannot attach ${Node.BIKE.id}")
-            }
             val created = mutableMapOf(Node.BIKE to root)
             for (node in Node.entries) {
                 val entity = if (node == Node.BIKE) root else Entity().also {
@@ -204,11 +280,12 @@ internal class MotoRepository(private val geometry: MotoGeometry = MotoGeometry(
                 }
             }
             val logicalNodes = bindLogicalNodes(root.subtree().map { it.getName() to it }.asIterable())
-            val rig = MotoRig(geometry, logicalNodes, placement)
-            root.components.set(rig)
+            val rig = MotoRig(geometry, logicalNodes, placement, materials.toMap(), status, recording)
+            placement.components.set(rig)
             content.addEntity(placement)
             return MountedMoto(content, placement, rig)
         } catch (failure: Throwable) {
+            runCatching { root.destroy() }.onFailure(failure::addSuppressed)
             runCatching { destroyWhitebox(content, placement, "rollback") }.onFailure(failure::addSuppressed)
             throw failure
         }
@@ -221,9 +298,14 @@ internal class MountedMoto(
     val rig: MotoRig,
 ) {
     fun close() {
+        rig.setForeground(false)
+        rig.recording.stop()
         val root = rig.nodes.getValue(Node.BIKE)
         val rootId = root.id
-        val removeRig = runCatching { if (root.valid) root.components.remove(MotoRig::class.java) }
+        val removeRig = runCatching {
+            if (placement.valid) placement.components.remove(MotoRig::class.java)
+            if (root.valid && root.getParent()?.id != placement.id) root.destroy()
+        }
         runCatching { destroyWhitebox(content, placement, "unmount root=$rootId") }
             .onFailure { Log.e(MOTO_LOG, "unmount failed", it) }
         removeRig.onFailure { Log.e(MOTO_LOG, "rig removal failed: root=$rootId", it) }

@@ -13,11 +13,29 @@ class MotoGeometryTest {
         val left = geometry.position(Node.LEFT_GRIP, zero)
         val right = geometry.position(Node.RIGHT_GRIP, zero)
         assertEquals(0.64f, (right - left).length(), 0.0001f)
-        assertEquals(1.04f, right.y, 0.0001f)
+        assertEquals(0.94f, right.y, 0.0001f)
+        assertEquals(0.265f, right.y - geometry.seatSurfaceHeight, 0.0001f)
+        assertEquals(right.y, geometry.position(Node.RIGHT_CONTACT, zero).y, 0.0001f)
+        assertEquals(left.y, geometry.position(Node.LEFT_CONTACT, zero).y, 0.0001f)
         assertEquals(-0.32f, right.z, 0.0001f)
         assertEquals(1.41f, (geometry.position(Node.FRONT, zero) - geometry.position(Node.REAR, zero)).length(), 0.0001f)
         for (wheel in listOf(Node.FRONT, Node.REAR)) {
             assertEquals(0.30f, geometry.position(wheel, zero).y, 0.0001f)
+        }
+    }
+
+    @Test fun seatSurfaceStartsAtTheSeatedOriginWithoutMovingTheWheelsOffTheFloor() {
+        for (width in listOf(BASE_GRIP_WIDTH, NARROW_GRIP_WIDTH)) {
+            val bike = MotoGeometry(width)
+            val zero = MotoPose()
+            val seat = bike.parts(Node.SEAT).single()
+            val top = bike.benchPosition + bike.position(Node.SEAT, zero, seat.offset + Meters(y = seat.size.y / 2f))
+            assertEquals(0f, top.z, 0.0001f)
+            assertEquals(0.675f, top.y, 0.0001f)
+            for (wheel in listOf(Node.FRONT, Node.REAR)) {
+                val center = bike.benchPosition + bike.position(wheel, zero)
+                assertEquals(0f, center.y - bike.wheelRadius, 0.0001f)
+            }
         }
     }
 
@@ -37,7 +55,7 @@ class MotoGeometryTest {
         val zero = MotoPose()
         fun delta(node: Node, check: PoseCheck) =
             geometry.position(node, check.pose) - geometry.position(node, zero)
-        assertTrue(delta(Node.SEAT, PoseCheck.ROLL).x > 0.18f)
+        assertTrue(delta(Node.SEAT, PoseCheck.ROLL).x > 0.15f)
         assertTrue(delta(Node.FRONT, PoseCheck.STEER).x > 0.004f)
         assertEquals(0f, delta(Node.REAR, PoseCheck.STEER).length(), 0.00001f)
         assertEquals(0f, delta(Node.SEAT, PoseCheck.STEER).length(), 0.00001f)

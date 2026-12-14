@@ -1,0 +1,40 @@
+2026-12-14 Swan B3110, PB331XJGL1270062G
+com.apexmr.centripetal, logcat PID 30986
+Local and installed base APK SHA-256:
+d16cb06119324ef04bc518477cf45b5b6a5a4e7644b9cc7cc2bedc498ad9d0c6
+
+Selected logcat lines (MotoWhitebox, GripBench; pose payload omitted for rig phases):
+14:35:50.863 MotoWhitebox: cleanup PASS unmount root=4 entities=27 remaining=[]
+14:35:52.281 GripBench: mode=INPUT_REPLAY width=0.54 root=1048580
+14:35:57.831 GripBench: timing mode=INPUT_REPLAY width=0.54 samples=129 p95Ns=4246041
+14:35:58.752 MotoWhitebox: cleanup PASS unmount root=1048580 entities=27 remaining=[]
+14:36:00.225 GripBench: mode=INPUT_REPLAY width=0.64 root=2097156
+14:36:05.643 GripBench: timing mode=INPUT_REPLAY width=0.64 samples=129 p95Ns=2542344
+14:36:06.625 GripBench: mode=LIVE width=0.64 root=2097156
+14:36:06.685 GripBench: tracking start result=SUCCESS support=SUPPORTED
+14:36:10.005 GripBench: tracking stopped
+14:36:10.005 GripBench: mode=INPUT_REPLAY width=0.64 root=2097156
+14:36:15.492 GripBench: timing mode=INPUT_REPLAY width=0.64 samples=129 p95Ns=1841198
+14:36:22.447 GripBench: mode=LIVE width=0.64 root=2097156
+14:36:22.493 GripBench: tracking start result=SUCCESS support=SUPPORTED
+14:37:00.935 GripBench: tracking stopped
+14:37:00.944 MotoWhitebox: cleanup PASS unmount root=2097156 entities=27 remaining=[]
+14:37:04.598 GripBench: mode=RIG_REPLAY width=0.64 root=3145739
+MotoWhitebox: replay PASS root=3145739 phase=ZERO
+MotoWhitebox: replay PASS root=3145739 phase=ROLL
+MotoWhitebox: replay PASS root=3145739 phase=STEER
+MotoWhitebox: replay PASS root=3145739 phase=LEFT_LEVER
+MotoWhitebox: replay PASS root=3145739 phase=RIGHT_LEVER
+MotoWhitebox: replay PASS root=3145739 phase=RETURN_ZERO
+
+All frame lines grouped by width (max writeErrorM converted to mm):
+width=0.54 frames=129 maxErrorMm=0.0002250026 pulseTrue=2
+width=0.64 frames=258 maxErrorMm=0.00026344415 pulseTrue=4
+
+Existing app files after verification, names and byte counts only:
+files/grip-recording.txt 3968372
+files/grip-recording.previous.txt 134351
+
+Attempts to use Android HOME/BACK did not establish a pause/resume event on Swan.
+The exit/re-entry above used the app's Back to welcome / LET'S RIDER controls.
+Replay input is synthetic; no new wearer recording was created.

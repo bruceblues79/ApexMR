@@ -63,7 +63,11 @@ internal class MotoGeometry(val gripWidth: Float) {
     val steerLimit = 0.52f
     val leverTravel = 0.32f
     val wheelRadius = 0.30f
+    private val seatSize = Meters(0.29f, 0.095f, 0.49f)
+    val seatSurfaceHeight = 0.675f
+    val benchPosition get() = Meters(z = -offset(Node.SEAT).z)
     private val halfWidth = gripWidth / 2f
+    private val barY = -0.02f
     private val pitchAxis = Meters(x = 1f)
     // Neutral joint frames expressed in bike axes: +X right, +Y up, -Z forward.
     fun framePitch(node: Node?): Float = when (node) {
@@ -84,13 +88,13 @@ internal class MotoGeometry(val gripWidth: Float) {
     fun offset(node: Node): Meters = when (node) {
         Node.BIKE, Node.ROLL -> Meters()
         Node.STEER -> Meters(0f, 0.96f, -0.43f)
-        Node.SEAT -> Meters(0f, 0.79f, 0.26f)
+        Node.SEAT -> Meters(0f, seatSurfaceHeight - seatSize.y / 2f, 0.26f)
         Node.REAR -> Meters(0f, wheelRadius, 0.68f)
         Node.FRONT -> Meters(0f, wheelRadius - 0.96f, -0.30f)
-        Node.LEFT_GRIP -> Meters(-halfWidth, 0.08f, 0.11f)
-        Node.RIGHT_GRIP -> Meters(halfWidth, 0.08f, 0.11f)
-        Node.LEFT_LEVER -> Meters(-halfWidth + 0.065f, 0.08f, 0.055f)
-        Node.RIGHT_LEVER -> Meters(halfWidth - 0.065f, 0.08f, 0.055f)
+        Node.LEFT_GRIP -> Meters(-halfWidth, barY, 0.11f)
+        Node.RIGHT_GRIP -> Meters(halfWidth, barY, 0.11f)
+        Node.LEFT_LEVER -> Meters(-halfWidth + 0.065f, barY, 0.055f)
+        Node.RIGHT_LEVER -> Meters(halfWidth - 0.065f, barY, 0.055f)
         Node.LEFT_CONTACT -> Meters(-0.075f, 0f, -0.012f)
         Node.RIGHT_CONTACT -> Meters(0.075f, 0f, -0.012f)
     }
@@ -132,14 +136,14 @@ internal class MotoGeometry(val gripWidth: Float) {
     fun parts(node: Node): List<Part> = when (node) {
         Node.BIKE -> listOf(Part(Meters(0.96f, 0.025f, 1.9f), Meters(y = -0.0125f)))
         Node.ROLL -> listOf(
-            Part(Meters(0.34f, 0.46f, 0.94f), Meters(0f, 0.56f, 0.08f), PartColor.BODY),
+            Part(Meters(0.34f, 0.28f, 0.94f), Meters(0f, 0.44f, 0.08f), PartColor.BODY),
             Part(Meters(0.18f, 0.12f, 0.62f), Meters(0f, 0.34f, 0.45f)),
         )
         Node.STEER -> listOf(
-            Part(Meters(gripWidth, 0.032f, 0.034f), Meters(0f, 0.08f, 0.11f)),
+            Part(Meters(gripWidth, 0.032f, 0.034f), Meters(0f, barY, 0.11f)),
             Part(Meters(0.09f, 0.73f, 0.10f), offset(Node.FRONT) * 0.46f, pitch = 0.42f),
         )
-        Node.SEAT -> listOf(Part(Meters(0.29f, 0.095f, 0.49f), color = PartColor.WHEEL))
+        Node.SEAT -> listOf(Part(seatSize, color = PartColor.WHEEL))
         Node.REAR, Node.FRONT -> listOf(Part(Meters(0.11f, wheelRadius * 2f, wheelRadius * 2f),
             color = PartColor.WHEEL, wheel = true))
         Node.LEFT_GRIP, Node.RIGHT_GRIP -> listOf(Part(Meters(0.13f, 0.052f, 0.052f),
