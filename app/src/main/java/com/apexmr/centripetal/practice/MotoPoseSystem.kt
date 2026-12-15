@@ -51,7 +51,7 @@ internal class BenchSession {
     var published: PresentFrame? = null
     var applied = MotoPose()
     var left = false
-    var right = false
+    var right = HandState.FREE
     var rendered: PresentFrame? = null
     var pendingReadback: PresentFrame? = null
 }
@@ -193,7 +193,7 @@ class MotoPoseSystem : System() {
     }
 
     private fun neutralize(rig: MotoRig) = with(rig.session) {
-        setDisplay(rig, applied.copy(leftLever = 0f, rightLever = 0f), false, false)
+        setDisplay(rig, applied.copy(leftLever = 0f, rightLever = 0f), false, HandState.FREE)
         rig.status.value = BenchStatus(width = rig.geometry.gripWidth, mode = rig.mode)
     }
 
@@ -205,20 +205,23 @@ class MotoPoseSystem : System() {
         }
     }
 
-    private fun setDisplay(rig: MotoRig, pose: MotoPose, holdLeft: Boolean, holdRight: Boolean) = with(rig.session) {
+    private fun setDisplay(rig: MotoRig, pose: MotoPose, holdLeft: Boolean, rightState: HandState) = with(rig.session) {
         if (applied != pose) {
             rig.applyPose(pose)
             applied = pose
         }
         if (left != holdLeft) rig.markGrip(HandSide.LEFT, holdLeft)
-        if (right != holdRight) rig.markGrip(HandSide.RIGHT, holdRight)
+        if (right != rightState) {
+            rig.markGrip(HandSide.RIGHT, rightState == HandState.GRIP)
+            rig.markRightBrake(rightState == HandState.LEVER)
+        }
         left = holdLeft
-        right = holdRight
+        right = rightState
     }
 
     private fun write(rig: MotoRig, frame: PresentFrame) = with(rig.session) {
         val out = frame.output
-        setDisplay(rig, frame.pose, out?.left?.state == HandState.GRIP, out?.right?.state == HandState.GRIP)
+        setDisplay(rig, frame.pose, out?.left?.state == HandState.GRIP, out?.right?.state ?: HandState.FREE)
         val status = BenchStatus(width = rig.geometry.gripWidth, mode = rig.mode)
         if (out != null) {
             val fresh = frame.input?.takeIf { out.timeNs - it.receivedNs in 0..GRIP_SAMPLE_MAX_AGE_NS }

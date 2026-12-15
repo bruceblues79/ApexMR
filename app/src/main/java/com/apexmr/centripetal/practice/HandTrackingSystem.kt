@@ -114,19 +114,23 @@ class HandTrackingSystem : System() {
         if (!magnitude.isFinite() || magnitude < 0.00015f || !(palm - wrist).length().isFinite()) return null
         val indexTip = joint(Index.INDEX_TIP)
         val indexDistal = joint(Index.INDEX_DISTAL)
-        val index = curl(knuckle, joint(Index.INDEX_INTERMEDIATE), indexDistal, indexTip)
+        val indexBends = bends(knuckle, joint(Index.INDEX_INTERMEDIATE), indexDistal, indexTip) ?: return null
+        val index = indexBends.curl
         val other = listOf(
             curl(middle, joint(Index.MIDDLE_INTERMEDIATE), joint(Index.MIDDLE_DISTAL), joint(Index.MIDDLE_TIP)),
             curl(joint(Index.RING_PROXIMAL), joint(Index.RING_INTERMEDIATE), joint(Index.RING_DISTAL), joint(Index.RING_TIP)),
             curl(little, joint(Index.LITTLE_INTERMEDIATE), joint(Index.LITTLE_DISTAL), joint(Index.LITTLE_TIP)),
         )
-        if (index == null || other.any { it == null }) return null
+        if (other.any { it == null }) return null
         val grasp = other.filterNotNull().average().toFloat()
         return HandInput(palm, plane * (1f / magnitude), (grasp * 3f + index) / 4f, index,
-            indexTip, reachingLever = index < 0.52f && grasp - index > 0.12f, indexDistal = indexDistal)
+            indexTip, reachingLever = index < 0.52f && grasp - index > 0.12f,
+            indexDistal = indexDistal, indexBends = indexBends)
     }
 
-    private fun curl(a: Meters, b: Meters, c: Meters, d: Meters): Float? {
+    private fun curl(a: Meters, b: Meters, c: Meters, d: Meters): Float? = bends(a, b, c, d)?.curl
+
+    private fun bends(a: Meters, b: Meters, c: Meters, d: Meters): IndexBends? {
         val ab = b - a
         val bc = c - b
         val cd = d - c
@@ -137,7 +141,7 @@ class HandTrackingSystem : System() {
         }
         val first = bend(ab, bc) ?: return null
         val second = bend(bc, cd) ?: return null
-        return ((first + second) / 2.45f).coerceIn(0f, 1f)
+        return IndexBends(first, second)
     }
 
     private data class Packet(val received: Long, val data: HandTrackingData)

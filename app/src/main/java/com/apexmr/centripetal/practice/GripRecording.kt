@@ -20,7 +20,7 @@ internal class GripRecording(private val filesDir: File) {
     fun start(width: Float, pose: MotoPose) {
         if (lines != null || state.value == RecordingState.SAVING) return
         startNs = SystemClock.elapsedRealtimeNanos()
-        lines = arrayListOf("schema=2 startNs=$startNs widthM=$width initialPose=$pose axes=bike_root angles=rad")
+        lines = arrayListOf("schema=3 startNs=$startNs widthM=$width initialPose=$pose axes=bike_root angles=rad")
         state.value = RecordingState.RECORDING
     }
 

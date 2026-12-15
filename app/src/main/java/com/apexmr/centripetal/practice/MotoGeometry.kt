@@ -49,7 +49,7 @@ internal data class MotoPose(
     val rightLever: Float = 0f,
 )
 
-internal enum class PartColor { BODY, FRAME, WHEEL, LEFT, RIGHT, ANCHOR }
+internal enum class PartColor { BODY, FRAME, WHEEL, LEFT, RIGHT, RIGHT_BRAKE, ANCHOR }
 internal data class Part(
     val size: Meters,
     val offset: Meters = Meters(),
@@ -69,6 +69,8 @@ internal class MotoGeometry(val gripWidth: Float) {
     private val halfWidth = gripWidth / 2f
     private val barY = -0.02f
     private val pitchAxis = Meters(x = 1f)
+    private val rightLeverPart = leverPart(Node.RIGHT_CONTACT).copy(color = PartColor.RIGHT_BRAKE)
+    val rightLeverInradius get() = minOf(rightLeverPart.size.y, rightLeverPart.size.z) * 0.5f
     // Neutral joint frames expressed in bike axes: +X right, +Y up, -Z forward.
     fun framePitch(node: Node?): Float = when (node) {
         Node.STEER -> 0.40f
@@ -133,6 +135,18 @@ internal class MotoGeometry(val gripWidth: Float) {
         return direction
     }
 
+    fun rightLeverSpan(pose: MotoPose): Segment {
+        val node = Node.RIGHT_LEVER
+        val center = position(node, pose, partLocalOffset(node, rightLeverPart))
+        val halfSpan = direction(node, Meters(x = rightLeverPart.size.x * 0.5f), pose)
+        return Segment(center - halfSpan, center + halfSpan)
+    }
+
+    fun partLocalOffset(node: Node, part: Part) = part.offset.rotated(pitchAxis, -framePitch(node))
+
+    private fun leverPart(contact: Node) =
+        Part(Meters(0.16f, 0.026f, 0.025f), offset(contact) * 0.84f, PartColor.BODY)
+
     fun parts(node: Node): List<Part> = when (node) {
         Node.BIKE -> listOf(Part(Meters(0.96f, 0.025f, 1.9f), Meters(y = -0.0125f)))
         Node.ROLL -> listOf(
@@ -148,9 +162,8 @@ internal class MotoGeometry(val gripWidth: Float) {
             color = PartColor.WHEEL, wheel = true))
         Node.LEFT_GRIP, Node.RIGHT_GRIP -> listOf(Part(Meters(0.13f, 0.052f, 0.052f),
             color = if (node == Node.LEFT_GRIP) PartColor.LEFT else PartColor.RIGHT))
-        Node.LEFT_LEVER, Node.RIGHT_LEVER -> listOf(Part(Meters(0.16f, 0.026f, 0.025f),
-            offset(if (node == Node.LEFT_LEVER) Node.LEFT_CONTACT else Node.RIGHT_CONTACT) * 0.84f,
-            PartColor.BODY))
+        Node.LEFT_LEVER -> listOf(leverPart(Node.LEFT_CONTACT))
+        Node.RIGHT_LEVER -> listOf(rightLeverPart)
         Node.LEFT_CONTACT, Node.RIGHT_CONTACT ->
             listOf(Part(Meters(0.03f, 0.03f, 0.03f), color = PartColor.ANCHOR))
     }

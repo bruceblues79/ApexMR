@@ -130,7 +130,7 @@ class GripBenchTest {
                 val pose = if (side == HandSide.LEFT) MotoPose(leftLever = pull) else MotoPose(rightLever = pull)
                 val distal = geometry.position(side.contact, pose) + Meters(y = .012f, z = -.020f)
                 val hand = HandInput(geometry.position(side.grip, MotoPose()), Meters(y = 1f), .75f,
-                    .60f + pull, distal + tipOffset, indexDistal = distal)
+                    .60f + pull, distal + tipOffset, reachingLever = true, indexDistal = distal)
                 val time = i * BenchTrace.periodNs
                 return control.advance(HandFrame(time, time, hand.takeIf { side == HandSide.LEFT },
                     hand.takeIf { side == HandSide.RIGHT }), time)
@@ -159,7 +159,7 @@ class GripBenchTest {
             var i = 0
             fun sample(curl: Float, bar: MotoPose = MotoPose(), gap: Float = 0f): BenchOutput {
                 val left = HandInput(geometry.position(Node.LEFT_GRIP, bar), Meters(y = 1f), .8f, .8f, null)
-                val right = HandInput(palm, Meters(y = 1f), .84f, curl, contact + Meters(y = gap))
+                val right = HandInput(palm, Meters(y = 1f), .84f, curl, contact + Meters(y = gap), reachingLever = true)
                 val time = ++i * BenchTrace.periodNs
                 return control.advance(HandFrame(time, time, left, right), time)
             }
@@ -224,6 +224,63 @@ class GripBenchTest {
                 if (i >= 3L) assertEquals(HandState.LEVER, result.right.state)
                 assertEquals(0f, result.brake, 0f)
             }
+        }
+    }
+
+    @Test fun renderedRodContactSurvivesPalmDriftAndEndsOnActualSeparationOrTrackingLoss() {
+        for (width in widths) {
+            val geometry = MotoGeometry(width)
+            val control = GripControl(geometry)
+            val contact = geometry.position(Node.RIGHT_CONTACT, MotoPose())
+            val palm = geometry.position(Node.RIGHT_GRIP, MotoPose())
+            var i = 0
+            fun sample(curl: Float, gap: Float = 0f, palmGap: Float = 0f,
+                packetAge: Long = 0L, tracked: Boolean = true): BenchOutput {
+                val time = ++i * BenchTrace.periodNs + packetAge
+                val received = time - packetAge
+                val fullPose = MotoPose(rightLever = geometry.leverTravel)
+                val span = geometry.rightLeverSpan(fullPose)
+                val normal = geometry.direction(Node.RIGHT_LEVER, Meters(y = 1f), fullPose)
+                val tip = if (gap == 0f) contact else span.start + (span.end - span.start) * .5f + normal * gap
+                val hand = HandInput(palm + Meters(y = palmGap), Meters(y = 1f), .84f, curl, tip,
+                    reachingLever = true, indexDistal = tip + Meters(x = .020f))
+                return control.advance(HandFrame(received, received, null, hand.takeIf { tracked }), time)
+            }
+            fun dock() { repeat(3) { sample(.35f) } }
+            dock()
+            repeat(5) {
+                val held = sample(.85f, gap = .051f)
+                assertEquals(BrakeContact.LEVER_BODY, held.right.brakeContact)
+                assertEquals(1f, held.brake, 0f)
+            }
+            val opened = sample(.35f)
+            assertEquals(0f, opened.brake, 0f)
+            assertEquals(HandState.LEVER, opened.right.state)
+            repeat(5) {
+                val held = sample(.85f, gap = .051f, palmGap = .09f)
+                assertEquals(BrakeContact.LEVER_BODY, held.right.brakeContact)
+                assertEquals(1f, held.brake, 0f)
+            }
+            repeat(3) { assertEquals(BrakeContact.GRACE, sample(.85f, gap = .061f).right.brakeContact) }
+            val unsupported = sample(.85f, gap = .061f)
+            assertEquals(HandReason.LEVER_OFF_TRACK, unsupported.right.reason)
+            assertEquals(0f, unsupported.brake, 0f)
+            dock()
+            assertEquals(1f, sample(.85f, gap = .051f).brake, 0f)
+            val hardExit = sample(.85f, gap = .10f)
+            assertEquals(HandReason.LEVER_OFF_TRACK, hardExit.right.reason)
+            assertEquals(0f, hardExit.brake, 0f)
+            repeat(4) { assertEquals(0f, sample(.85f, gap = .10f).brake, 0f) }
+            dock()
+            assertEquals(1f, sample(.85f).brake, 0f)
+            val missing = sample(.85f, tracked = false)
+            assertEquals(HandReason.LOST, missing.right.reason)
+            assertEquals(0f, missing.brake, 0f)
+            dock()
+            assertEquals(1f, sample(.85f).brake, 0f)
+            val stale = sample(.85f, packetAge = GRIP_SAMPLE_MAX_AGE_NS + 1)
+            assertEquals(HandReason.STALE, stale.right.reason)
+            assertEquals(0f, stale.brake, 0f)
         }
     }
 
@@ -318,11 +375,40 @@ class GripBenchTest {
             fun BenchOutput.decision() = if (side == HandSide.LEFT) left else right
             assertEquals(HandState.GRIP, run(.020f, .70f, 2).decision().state)
             val docked = run(.020f, .70f, 3)
-            assertEquals(HandState.LEVER, docked.decision().state)
+            assertEquals(if (side == HandSide.LEFT) HandState.LEVER else HandState.GRIP, docked.decision().state)
             assertEquals(0f, docked.brake, 0f)
             assertTrue(!docked.leftTrigger)
             assertEquals(HandState.GRIP, run(.029f, .70f, 4).decision().state)
             assertEquals(HandState.GRIP, run(.020f, .63f, 4).decision().state)
+        }
+    }
+
+    @Test fun rightBrakeSeparatesGraspFromIntentAndCanDockOnVisibleRod() {
+        for (width in widths) {
+            val geometry = MotoGeometry(width)
+            val control = GripControl(geometry)
+            val span = geometry.rightLeverSpan(MotoPose())
+            val nearInnerRod = span.start + (span.end - span.start) * .22f
+            val originalLandmark = geometry.position(Node.RIGHT_CONTACT, MotoPose())
+            val nearRod = nearInnerRod + (originalLandmark - nearInnerRod) * .27f
+            assertTrue((nearRod - originalLandmark).length() > .032f)
+            var i = 0
+            fun sample(index: Float, finger: Meters, reaching: Boolean = false): BenchOutput {
+                val time = ++i * BenchTrace.periodNs
+                val hand = HandInput(geometry.position(Node.RIGHT_GRIP, MotoPose()), Meters(y = 1f),
+                    .82f, index, finger, reachingLever = reaching, indexDistal = finger + Meters(y = .018f))
+                return control.advance(HandFrame(time, time, null, hand), time)
+            }
+            for (index in listOf(.56f, .60f, .64f, .73f)) {
+                val gripping = sample(index, originalLandmark)
+                assertEquals(HandState.GRIP, gripping.right.state)
+                assertEquals(0f, gripping.brake, 0f)
+            }
+            repeat(2) { assertEquals(HandState.GRIP, sample(.48f, nearRod, reaching = true).right.state) }
+            val docked = sample(.48f, nearRod, reaching = true)
+            assertEquals(HandState.LEVER, docked.right.state)
+            assertEquals(0f, docked.brake, 0f)
+            assertTrue(sample(.72f, nearRod).brake > .4f)
         }
     }
 

@@ -271,7 +271,7 @@ internal class MotoRepository(filesDir: File) {
                             error("Cannot attach primitive")
                         }
                         val inverseFrame = -geometry.framePitch(node)
-                        model.transform().position = part.offset.rotated(xAxis, inverseFrame).vector()
+                        model.transform().position = geometry.partLocalOffset(node, part).vector()
                         val rest = if (part.wheel) Quat(Vector3(0f, 0f, 1f), -1.5707964f) else pitch(part.pitch)
                         model.transform().quaternion = pitch(inverseFrame) * rest
                     } catch (failure: Exception) {
@@ -290,6 +290,11 @@ internal class MotoRepository(filesDir: File) {
             throw failure
         }
     }
+}
+
+internal fun MotoRig.markRightBrake(docked: Boolean) {
+    val color = PartColor.RIGHT_BRAKE
+    materials.getValue(color).setBaseColor(if (docked) Color4(0.14f, 0.83f, 0.97f, 1f) else color.rgba())
 }
 
 internal class MountedMoto(
@@ -313,7 +318,7 @@ internal class MountedMoto(
 }
 
 private fun PartColor.rgba() = when (this) {
-    PartColor.BODY -> Color4(0.87f, 0.89f, 0.92f, 1f)
+    PartColor.BODY, PartColor.RIGHT_BRAKE -> Color4(0.87f, 0.89f, 0.92f, 1f)
     PartColor.FRAME -> Color4(0.38f, 0.43f, 0.48f, 1f)
     PartColor.WHEEL -> Color4(0.10f, 0.12f, 0.14f, 1f)
     PartColor.LEFT -> Color4(0.20f, 0.59f, 0.95f, 1f)

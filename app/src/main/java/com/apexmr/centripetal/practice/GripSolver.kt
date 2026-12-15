@@ -23,13 +23,19 @@ internal class GripSolver(private val geometry: MotoGeometry) {
 
     fun jacobian(side: HandSide, pose: MotoPose): GripJacobian {
         val fromPivot = local.getValue(side).rotated(steerAxis, pose.steer)
-        val point = (pivot + fromPivot).rotated(rollAxis, pose.roll)
+        val point = pointFromPivot(fromPivot, pose)
         return GripJacobian(point, rollAxis.cross(point),
             steerAxis.cross(fromPivot).rotated(rollAxis, pose.roll))
     }
 
+    fun point(side: HandSide, pose: MotoPose): Meters =
+        pointFromPivot(local.getValue(side).rotated(steerAxis, pose.steer), pose)
+
+    private fun pointFromPivot(fromPivot: Meters, pose: MotoPose) =
+        (pivot + fromPivot).rotated(rollAxis, pose.roll)
+
     fun residual(sample: GripSample, pose: MotoPose) =
-        (sample.point - jacobian(sample.side, pose).point).length()
+        (sample.point - point(sample.side, pose)).length()
 
     fun weakGain(side: HandSide, pose: MotoPose): Float {
         val j = jacobian(side, pose)
