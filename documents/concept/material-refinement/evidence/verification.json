@@ -1,0 +1,308 @@
+{
+  "dimensions": [
+    2560,
+    1440
+  ],
+  "baseline_sha256": {
+    "phantom-e1-art-concept-v05.png": "7ec00da75b931689d9aff888e13697f09e65a3faf593cf4c43d720a061d39194",
+    "phantom-e1-art-concept-v05.svg": "5b72fff1750d30b627d489403a500da59f24ef5ae449355f7c822b829aa96045"
+  },
+  "changed_pixels": 106929,
+  "changed_fraction": 0.02900635,
+  "change_bbox": [
+    1006,
+    508,
+    2048,
+    1030
+  ],
+  "outside_edit_coverage_changed_pixels": 0,
+  "paths": [
+    {
+      "id": "neck-body",
+      "baseline_path_index": 0,
+      "same_path": true
+    },
+    {
+      "id": "neck-edge-path",
+      "baseline_path_index": 1,
+      "same_path": true
+    },
+    {
+      "id": "energy-shell-path",
+      "baseline_path_index": 2,
+      "same_path": true
+    },
+    {
+      "id": "energy-upper-face",
+      "baseline_path_index": 3,
+      "same_path": true
+    },
+    {
+      "id": "energy-reflection-face",
+      "baseline_path_index": 4,
+      "same_path": true
+    },
+    {
+      "id": "energy-side-face",
+      "baseline_path_index": 5,
+      "same_path": true
+    },
+    {
+      "id": "energy-upper-bevel",
+      "baseline_path_index": 6,
+      "same_path": true
+    },
+    {
+      "id": "energy-shallow-ridge",
+      "baseline_path_index": 7,
+      "same_path": true
+    },
+    {
+      "id": "energy-joint-contact",
+      "baseline_path_index": 8,
+      "same_path": true
+    },
+    {
+      "id": "status-light-preserved",
+      "baseline_path_index": 9,
+      "same_path": true
+    },
+    {
+      "id": "seat-transition-path",
+      "baseline_path_index": 10,
+      "same_path": true
+    },
+    {
+      "id": "seat-transition-bevel",
+      "baseline_path_index": 11,
+      "same_path": true
+    },
+    {
+      "id": "rear-shell-path",
+      "baseline_path_index": 12,
+      "same_path": true
+    },
+    {
+      "id": "rear-bevel-face",
+      "baseline_path_index": 13,
+      "same_path": true
+    },
+    {
+      "id": "rear-inset-face",
+      "baseline_path_index": 14,
+      "same_path": true
+    },
+    {
+      "id": "rear-light-ridge",
+      "baseline_path_index": 15,
+      "same_path": true
+    },
+    {
+      "id": "rear-lower-face",
+      "baseline_path_index": 16,
+      "same_path": true
+    }
+  ],
+  "circles": [
+    {
+      "id": "rear-axle-ring",
+      "same_center_radius": true
+    },
+    {
+      "id": "rear-axle-cap",
+      "same_center_radius": true
+    },
+    {
+      "id": "rear-pivot-ring",
+      "same_center_radius": true
+    },
+    {
+      "id": "rear-pivot-cap",
+      "same_center_radius": true
+    }
+  ],
+  "protected_roi_boxes": {
+    "front_wheel_and_axle": [
+      435,
+      685,
+      930,
+      1220
+    ],
+    "handlebar": [
+      859,
+      421,
+      1005,
+      540
+    ],
+    "white_wing_and_duct": [
+      600,
+      670,
+      1350,
+      1130
+    ],
+    "seat": [
+      1620,
+      510,
+      1740,
+      600
+    ],
+    "windscreen_and_mirror_removal": [
+      660,
+      310,
+      1130,
+      490
+    ]
+  },
+  "protected_roi_changed_pixels": {
+    "front_wheel_and_axle": 0,
+    "handlebar": 0,
+    "white_wing_and_duct": 0,
+    "seat": 0,
+    "windscreen_and_mirror_removal": 0
+  },
+  "embedded_images_valid": true,
+  "embedded_image_count": 5,
+  "source_png_render_pixel_match": true,
+  "limits": [
+    "Pixel and vector geometry evidence concerns this one 2D view only.",
+    "Wheel, grip and seat geometry inside raster base is not a measured 3D model.",
+    "Shading may change perceived curvature while path geometry is identical."
+  ],
+  "duplicate_svg_ids": [],
+  "svg_references": [
+    {
+      "reference": "neck",
+      "attribute": "fill",
+      "unique_expected_target": true
+    },
+    {
+      "reference": "neck-edge",
+      "attribute": "stroke",
+      "unique_expected_target": true
+    },
+    {
+      "reference": "neck-material-clip",
+      "attribute": "clip-path",
+      "unique_expected_target": true
+    },
+    {
+      "reference": "energy-shell",
+      "attribute": "fill",
+      "unique_expected_target": true
+    },
+    {
+      "reference": "energy-upper",
+      "attribute": "fill",
+      "unique_expected_target": true
+    },
+    {
+      "reference": "energy-reflection",
+      "attribute": "fill",
+      "unique_expected_target": true
+    },
+    {
+      "reference": "energy-side",
+      "attribute": "fill",
+      "unique_expected_target": true
+    },
+    {
+      "reference": "energy-bevel",
+      "attribute": "stroke",
+      "unique_expected_target": true
+    },
+    {
+      "reference": "energy-ridge",
+      "attribute": "stroke",
+      "unique_expected_target": true
+    },
+    {
+      "reference": "energy-contact",
+      "attribute": "stroke",
+      "unique_expected_target": true
+    },
+    {
+      "reference": "energy-material-clip",
+      "attribute": "clip-path",
+      "unique_expected_target": true
+    },
+    {
+      "reference": "seat-transition",
+      "attribute": "fill",
+      "unique_expected_target": true
+    },
+    {
+      "reference": "seat-transition-edge",
+      "attribute": "stroke",
+      "unique_expected_target": true
+    },
+    {
+      "reference": "seat-transition-material-clip",
+      "attribute": "clip-path",
+      "unique_expected_target": true
+    },
+    {
+      "reference": "rear-shell",
+      "attribute": "fill",
+      "unique_expected_target": true
+    },
+    {
+      "reference": "rear-bevel",
+      "attribute": "fill",
+      "unique_expected_target": true
+    },
+    {
+      "reference": "rear-inset",
+      "attribute": "fill",
+      "unique_expected_target": true
+    },
+    {
+      "reference": "rear-ridge",
+      "attribute": "stroke",
+      "unique_expected_target": true
+    },
+    {
+      "reference": "rear-lower",
+      "attribute": "fill",
+      "unique_expected_target": true
+    },
+    {
+      "reference": "rear-axle-ring-fill",
+      "attribute": "fill",
+      "unique_expected_target": true
+    },
+    {
+      "reference": "rear-axle-ring-rim",
+      "attribute": "stroke",
+      "unique_expected_target": true
+    },
+    {
+      "reference": "rear-axle-cap-fill",
+      "attribute": "fill",
+      "unique_expected_target": true
+    },
+    {
+      "reference": "rear-pivot-ring-fill",
+      "attribute": "fill",
+      "unique_expected_target": true
+    },
+    {
+      "reference": "rear-pivot-ring-rim",
+      "attribute": "stroke",
+      "unique_expected_target": true
+    },
+    {
+      "reference": "rear-pivot-cap-fill",
+      "attribute": "fill",
+      "unique_expected_target": true
+    },
+    {
+      "reference": "rear-material-clip",
+      "attribute": "clip-path",
+      "unique_expected_target": true
+    }
+  ],
+  "output_sha256": {
+    "phantom-e1-material-study-v01.svg": "a2203d332f399154c02274cc4446d11565ddea89e3dbcfa45fafbbc4d9baf188",
+    "phantom-e1-material-study-v01.png": "77b369f348cbf66841258dca13980958237190d9aafeba2ba2f2372f3f79abb8"
+  }
+}
