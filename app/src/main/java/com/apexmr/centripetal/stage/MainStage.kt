@@ -39,6 +39,13 @@ import com.apexmr.centripetal.practice.MotoRepository
 import com.apexmr.centripetal.practice.MotoViewModel
 import com.apexmr.centripetal.practice.RecordingState
 import com.apexmr.centripetal.practice.RECORDING_SECONDS
+import com.apexmr.centripetal.platform.debugRideRequest
+import com.apexmr.centripetal.ride.RideInputSystem
+import com.apexmr.centripetal.ride.RidePhase
+import com.apexmr.centripetal.ride.RidePhysicsSystem
+import com.apexmr.centripetal.ride.RidePresentationSystem
+import com.apexmr.centripetal.ride.RideReplay
+import com.apexmr.centripetal.ride.RideRepository
 import com.apexmr.centripetal.ui.WelcomeScreen
 import com.pico.spatial.core.ecs.AccessibilityComponent
 import com.pico.spatial.core.ecs.TransformComponent
@@ -57,8 +64,10 @@ private const val WELCOME_SCREEN_PANEL_ID = "WelcomeScreen"
 @Composable
 fun MainStage() {
     var inPractice by remember { mutableStateOf(false) }
+    val request by debugRideRequest.collectAsState()
+    if (request != null) inPractice = true
     if (inPractice) {
-        PracticeStage(onExit = { inPractice = false })
+        PracticeStage(request, onExit = { inPractice = false })
     } else {
         WelcomeStage(onEnter = { inPractice = true })
     }
@@ -86,15 +95,19 @@ private fun WelcomeStage(onEnter: () -> Unit) {
 }
 
 @Composable
-private fun PracticeStage(onExit: () -> Unit) {
+private fun PracticeStage(debugReplay: RideReplay?, onExit: () -> Unit) {
     val context = LocalContext.current
     val store = remember { ViewModelStore() }
     val model = remember(store) {
         ViewModelProvider.create(store, viewModelFactory {
-            initializer { MotoViewModel(MotoRepository(context.applicationContext.filesDir)) }
+            initializer {
+                val app = context.applicationContext
+                MotoViewModel(MotoRepository(app.filesDir), RideRepository(app.assets, app.filesDir))
+            }
         })[MotoViewModel::class]
     }
     var mountError by remember { mutableStateOf<String?>(null) }
+    var rideError by remember { mutableStateOf<String?>(null) }
     var permissionDenied by remember { mutableStateOf(false) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -103,6 +116,7 @@ private fun PracticeStage(onExit: () -> Unit) {
     }
     val status by model.status.collectAsState()
     val recording by model.recording.collectAsState()
+    val ride by model.rideStatus.collectAsState()
     DisposableEffect(model, lifecycle) {
         model.foreground(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
         val observer = LifecycleEventObserver { _, event ->
@@ -119,10 +133,16 @@ private fun PracticeStage(onExit: () -> Unit) {
         registerSystem<HandTrackingSystem>()
         registerSystem<MotoControlSystem>()
         registerSystem<MotoPoseSystem>()
+        registerSystem<RideInputSystem>()
+        registerSystem<RidePhysicsSystem>()
+        registerSystem<RidePresentationSystem>()
         onDispose {
             try {
                 store.clear()
             } finally {
+                unregisterSystem<RidePresentationSystem>()
+                unregisterSystem<RidePhysicsSystem>()
+                unregisterSystem<RideInputSystem>()
                 unregisterSystem<MotoPoseSystem>()
                 unregisterSystem<MotoControlSystem>()
                 unregisterSystem<HandTrackingSystem>()
@@ -140,7 +160,11 @@ private fun PracticeStage(onExit: () -> Unit) {
                 content.addEntity(panel)
                 content.setAccessibilityActions(panel, "centripetal.whitebox.controls") {}
             }
-            mountError = model.enter(content)
+            mountError = model.enter(content, attachments.entity(id = "PracticeControls"))
+            if (debugReplay != null && mountError == null) {
+                rideError = model.startRide(debugReplay)
+                debugRideRequest.value = null
+            }
         },
         attachments = {
             AttachmentPanel(id = "PracticeControls") {
@@ -149,6 +173,18 @@ private fun PracticeStage(onExit: () -> Unit) {
                         .backgroundMaterial(true, Material.Regular).padding(24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    val active = ride
+                    if (active != null) {
+                        Text("Replay · ${active.replay.title}")
+                        Text(when {
+                            active.resetting -> "Resetting"
+                            active.phase == RidePhase.CRASHED -> "Stopped after crash"
+                            active.phase == RidePhase.FINISHED -> "T1 complete"
+                            active.ended -> "Replay complete"
+                            else -> "${active.speedKmh} km/h · ${active.surface.name.lowercase()}"
+                        })
+                        Button(onClick = model::stopRide) { Text("Back to grip lab") }
+                    } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Button(onClick = {
                             if (status.width != BASE_GRIP_WIDTH || mountError != null)
@@ -207,6 +243,14 @@ private fun PracticeStage(onExit: () -> Unit) {
                                 if (status.awaitingZero) "   Return wrist to zero" else "")
                         }
                         if (permissionDenied) Text("Hand tracking permission was denied")
+                        Text("T1 · Scripted ride")
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            for (replay in RideReplay.entries) {
+                                Button(onClick = { rideError = model.startRide(replay) }) { Text(replay.title) }
+                            }
+                        }
+                        rideError?.let { Text(it) }
+                    }
                     }
                 }
             }

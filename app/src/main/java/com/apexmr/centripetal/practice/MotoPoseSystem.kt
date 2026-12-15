@@ -2,6 +2,7 @@ package com.apexmr.centripetal.practice
 
 import android.util.Log
 import android.os.SystemClock
+import com.apexmr.centripetal.ride.isDriving
 import com.pico.spatial.core.ecs.EntityQueryCondition
 import com.pico.spatial.core.ecs.SceneUpdateContext
 import com.pico.spatial.core.ecs.System
@@ -62,7 +63,7 @@ internal fun liveOutputIsCurrent(output: BenchOutput, generation: Long, lifetime
 class MotoControlSystem : System() {
     override fun update(context: SceneUpdateContext) {
         val rig = context.rig() ?: return
-        if (rig.nodes.getValue(Node.BIKE).scene != context.scene) return
+        if (rig.nodes.getValue(Node.BIKE).scene != context.scene || rig.isDriving()) return
         val state = rig.session
         val lifetime = rig.lifetime.value
         rig.requestMode.getAndSet(null)?.let { mode ->
@@ -178,6 +179,7 @@ class MotoPoseSystem : System() {
             rig.alignSeatInStage()
             return
         }
+        if (rig.isDriving()) return
         observeCommitted(rig)
         val frame = state.published
         val out = frame?.output

@@ -3,6 +3,10 @@ package com.apexmr.centripetal.practice
 import android.util.Log
 import java.io.File
 import androidx.lifecycle.ViewModel
+import com.apexmr.centripetal.ride.MountedRide
+import com.apexmr.centripetal.ride.RideReplay
+import com.apexmr.centripetal.ride.RideRepository
+import com.apexmr.centripetal.ride.RideStatus
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import com.pico.spatial.core.container.SpatialViewContent
@@ -51,21 +55,27 @@ private fun MotoGeometry.rotation(node: Node, pose: MotoPose): Quat {
     return localAxis(node)?.let { neutral * Quat(it.vector(), angle(node, pose)) } ?: neutral
 }
 
-internal class MotoViewModel(private val repository: MotoRepository) : ViewModel() {
+internal class MotoViewModel(private val repository: MotoRepository, private val rideRepository: RideRepository) : ViewModel() {
     private var mounted: MountedMoto? = null
+    private var ride: MountedRide? = null
+    private var controls: Entity? = null
     private var content: SpatialViewContent? = null
     private var foreground = false
     private val presentation = MutableStateFlow(BenchStatus())
     val status = presentation.asStateFlow()
     val recording = repository.recording.state.asStateFlow()
+    private val ridePresentation = MutableStateFlow<RideStatus?>(null)
+    val rideStatus = ridePresentation.asStateFlow()
 
-    fun enter(content: SpatialViewContent): String? {
+    fun enter(content: SpatialViewContent, controls: Entity?): String? {
         this.content = content
+        this.controls = controls
         return selectWidth(BASE_GRIP_WIDTH)
     }
 
     fun selectWidth(width: Float): String? {
         val host = content ?: return null
+        stopRide()
         mounted?.close()
         mounted = null
         presentation.value = BenchStatus(width = width)
@@ -84,6 +94,30 @@ internal class MotoViewModel(private val repository: MotoRepository) : ViewModel
         mounted?.rig?.requestRecordingToggle?.set(true)
     }
 
+    fun startRide(replay: RideReplay): String? {
+        val host = content ?: return "Practice scene unavailable"
+        val rig = mounted?.rig ?: return "Motorcycle unavailable"
+        stopRide()
+        return try {
+            rig.recording.stop()
+            rig.requestRecordingToggle.set(false)
+            ride = rideRepository.mount(host, rig, replay, ridePresentation)
+            rig.requestMode.set(BenchMode.RIG_REPLAY)
+            controls?.transform()?.position = Vector3(.87f, 1.48f, -1.50f)
+            null
+        } catch (failure: Exception) {
+            Log.e(MOTO_LOG, "Ride mount failed: $replay", failure)
+            failure.message ?: "Could not load the ride replay"
+        }
+    }
+
+    fun stopRide() {
+        val previous = ride ?: return
+        ride = null
+        runCatching { previous.close() }.onFailure { Log.e(MOTO_LOG, "Ride cleanup failed", it) }
+        controls?.takeIf { it.valid }?.transform()?.position = Vector3(0f, 1.54f, -1.50f)
+    }
+
     fun foreground(active: Boolean) {
         foreground = active
         mounted?.rig?.let {
@@ -96,6 +130,8 @@ internal class MotoViewModel(private val repository: MotoRepository) : ViewModel
     }
 
     fun leave() {
+        stopRide()
+        controls = null
         content = null
         val previous = mounted
         mounted = null
