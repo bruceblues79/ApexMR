@@ -2,6 +2,7 @@
 agp = "8.13.2"
 kotlin = "2.1.20"
 coreKtx = "1.13.0"
+activityCompose = "1.10.1"
 spatialBom = "6.2.8"
 junit = "4.13.2"
 junitVersion = "1.3.0"
@@ -11,6 +12,7 @@ appcompat = "1.6.1"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
+androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
 spatial-bom = { group = "com.pico.spatial", name = "bom", version.ref = "spatialBom" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "junitVersion" }

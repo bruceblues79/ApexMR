@@ -1,0 +1,109 @@
+{
+  "serial": "PB331XJGL1270062G",
+  "device": "Swan B3110",
+  "picoOs": "6.5.0",
+  "widthM": 0.64,
+  "apkSha256": "6959696b1109e4ef7e4bea4302f2771e02cf85bdff24072682b9a3e4aea0c998",
+  "scenarios": {
+    "normal": {
+      "rows": 2900,
+      "finalPhase": "FINISHED",
+      "csvSha256": "17bbfe2cecbea74f184e7ae9b0d1484a9e6791c3fcb65a49ba7ae9d214d856cc",
+      "maxNumericAbsoluteDifference": 4.440892098500626e-16,
+      "elapsedSeconds": 28.97614,
+      "physicsAllStepP95Ns": 217500,
+      "movingStepCount": 2623,
+      "physicsMovingStepP95Ns": 219740,
+      "eventTicks": [
+        [
+          "REARMED",
+          1
+        ],
+        [
+          "EXIT",
+          2683
+        ]
+      ]
+    },
+    "late": {
+      "rows": 3000,
+      "finalPhase": "FINISHED",
+      "csvSha256": "d7a067f6d079393d978c67be6279d136792ae683f8b13dffb6a5a3d8499559c2",
+      "maxNumericAbsoluteDifference": 3.552713678800501e-15,
+      "elapsedSeconds": 29.98144,
+      "physicsAllStepP95Ns": 240677,
+      "movingStepCount": 2448,
+      "physicsMovingStepP95Ns": 247969,
+      "eventTicks": [
+        [
+          "REARMED",
+          1
+        ],
+        [
+          "RUNOFF_ENTER",
+          1461
+        ],
+        [
+          "RUNOFF_EXIT",
+          2136
+        ],
+        [
+          "EXIT",
+          2508
+        ]
+      ]
+    },
+    "wall": {
+      "rows": 850,
+      "finalPhase": "CRASHED",
+      "csvSha256": "e88742a19d2057bf7190e4002b805e4f6b7bf94e8fea33706b03d2b84989f3a2",
+      "maxNumericAbsoluteDifference": 0.0,
+      "elapsedSeconds": 8.47983,
+      "physicsAllStepP95Ns": 303645,
+      "movingStepCount": 360,
+      "physicsMovingStepP95Ns": 350469,
+      "eventTicks": [
+        [
+          "REARMED",
+          1
+        ],
+        [
+          "WALL",
+          426
+        ]
+      ]
+    },
+    "fall": {
+      "rows": 2200,
+      "finalPhase": "DRIVING",
+      "csvSha256": "1417d2312eb708f120d3e8472f1427ce92dae5ebfc8965c8fff53b44fade5107",
+      "maxNumericAbsoluteDifference": 8.881784197001252e-16,
+      "elapsedSeconds": 21.97682,
+      "physicsAllStepP95Ns": 218854,
+      "movingStepCount": 1863,
+      "physicsMovingStepP95Ns": 213750,
+      "eventTicks": [
+        [
+          "REARMED",
+          1
+        ],
+        [
+          "LOST_GRIP",
+          1542
+        ],
+        [
+          "RESET",
+          1650
+        ],
+        [
+          "REARMED",
+          1780
+        ],
+        [
+          "RUNOFF_ENTER",
+          2170
+        ]
+      ]
+    }
+  }
+}

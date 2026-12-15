@@ -1,0 +1,69 @@
+{
+  "method": "2D photographic retouch and background extraction; no generative AI or 3D mesh used",
+  "source_sha256": "96a7bf4fef38ef7fc75fb17be178936c8a772b0adea475b3091b6da74343b93f",
+  "download_original_sha256": "96a7bf4fef38ef7fc75fb17be178936c8a772b0adea475b3091b6da74343b93f",
+  "source_size": [
+    2048,
+    1152
+  ],
+  "mapping": {
+    "formula": "top_y=178+(side_x-577)*(830/888)",
+    "side_tail_x_approx": 1465,
+    "side_rear_end_x_approx": 1562,
+    "top_tail_y_approx": 1008,
+    "top_rear_end_y": 1099,
+    "top_front_end_y": 112,
+    "note": "Manual image landmarks only, not calibrated orthographic geometry. Rear width is a supplementary design estimate."
+  },
+  "artifacts": {
+    "threeview-overview.png": {
+      "size": [
+        2160,
+        1280
+      ],
+      "sha256": "b563210f63e496991badb69a796b1ef0583f43ed617c4d9a91347a2cb8b31999"
+    },
+    "side.png": {
+      "size": [
+        1120,
+        631
+      ],
+      "sha256": "6d8fe3e5018e4c7ca1d494711e31b312e442bbb11d20c663e2a2460513dfd897"
+    },
+    "side-cutout.png": {
+      "size": [
+        1120,
+        631
+      ],
+      "sha256": "7983a43e761cfd54c3e314f522cbd145b3a0de5813ff3bf4c0c7cb43d8221509"
+    },
+    "top.png": {
+      "size": [
+        458,
+        1061
+      ],
+      "sha256": "c3283b6df818f0e07e301ef8be0d988c65c8b264d65e2399e19a9479faea49c1"
+    },
+    "front-cutout.png": {
+      "size": [
+        504,
+        708
+      ],
+      "sha256": "6f812988dc09bfbb27eb94947ed96de5292e54e60e583560d38175886edf6949"
+    },
+    "front.png": {
+      "size": [
+        504,
+        708
+      ],
+      "sha256": "2103dd6d78c02386ed5f2b2657334f3f5e9bf64c5eadb14b7023eb6f2376c66b"
+    },
+    "top-cutout.png": {
+      "size": [
+        458,
+        1061
+      ],
+      "sha256": "ee7a9510ad8b4e58927f771faca095fac904e840ceefec36209e26f2b47d8b5b"
+    }
+  }
+}

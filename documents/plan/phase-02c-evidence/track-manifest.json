@@ -1,0 +1,21 @@
+{
+  "generatorVersion": 1,
+  "sourceSha256": "4df60e05320a977c411a8a8522eb94f4fc0bf2a3ad19001279594435690d9026",
+  "loopLengthM": 951.7570062329033,
+  "loopClosureM": 5.055474728164013e-10,
+  "sliceLengthM": 460.4955592153876,
+  "t1EntryM": 240.0,
+  "t1ExitM": 428.4955592153876,
+  "stationCount": 233,
+  "boardDistancesToT1M": [
+    120,
+    80,
+    40
+  ],
+  "maxChordErrorM": 0.02,
+  "triangles": 3904,
+  "sha256": {
+    "rejoin-p2c.glb": "a3b56b3b1891b0d4569f5636a987b835877faad60335b4bacb77c72173970d77",
+    "rejoin-p2c.tsv": "f6bedd8013035a3b8202825eb7d01a4e5518cc499815cc8b9164cefd667430f9"
+  }
+}
