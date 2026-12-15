@@ -4,6 +4,7 @@ import android.util.Log
 import java.io.File
 import androidx.lifecycle.ViewModel
 import com.apexmr.centripetal.ride.MountedRide
+import com.apexmr.centripetal.ride.ObservationMode
 import com.apexmr.centripetal.ride.RideReplay
 import com.apexmr.centripetal.ride.RideRepository
 import com.apexmr.centripetal.ride.RideStatus
@@ -94,14 +95,19 @@ internal class MotoViewModel(private val repository: MotoRepository, private val
         mounted?.rig?.requestRecordingToggle?.set(true)
     }
 
-    fun startRide(replay: RideReplay): String? {
+    fun startLowSpeed() = startRide(null, ObservationMode.LIVE)
+
+    fun requestRideReset() { ride?.requestReset() }
+
+    fun startRide(replay: RideReplay?, observation: ObservationMode? = null): String? {
         val host = content ?: return "Practice scene unavailable"
         val rig = mounted?.rig ?: return "Motorcycle unavailable"
+        if (replay == null && rig.geometry.gripWidth != BASE_GRIP_WIDTH) return "Select the 64 cm rig first"
         stopRide()
         return try {
             rig.recording.stop()
             rig.requestRecordingToggle.set(false)
-            ride = rideRepository.mount(host, rig, replay, ridePresentation)
+            ride = rideRepository.mount(host, rig, replay, ridePresentation, observation)
             rig.requestMode.set(BenchMode.RIG_REPLAY)
             controls?.transform()?.position = Vector3(.87f, 1.48f, -1.50f)
             null
@@ -120,6 +126,7 @@ internal class MotoViewModel(private val repository: MotoRepository, private val
 
     fun foreground(active: Boolean) {
         foreground = active
+        if (!active) ride?.pauseHeadTrace()
         mounted?.rig?.let {
             it.setForeground(active)
             if (!active) {

@@ -4,12 +4,14 @@ import kotlin.math.*
 
 internal const val RIDE_HZ = 100
 internal const val RIDE_DT = 1.0 / RIDE_HZ
+internal const val LOW_SPEED_LIMIT_MPS = 6.0
+internal const val LOW_SPEED_DURATION = 120L * RIDE_HZ
 private const val MAX_SAMPLE_AGE_TICKS = 10L
 private const val G = 9.81
 
 internal enum class RidePhase { DRIVING, CRASHED, FINISHED }
 internal enum class RideEvent { NONE, RUNOFF_ENTER, RUNOFF_EXIT, WALL, OUTER_EDGE, LOST_GRIP, RESET, REARMED, EXIT }
-internal enum class InputReason { SCRIPT, MISSING, STALE, BEFORE_RESET, WRONG_RUN, NO_GRIP, NEED_ZERO }
+internal enum class InputReason { SCRIPT, LIVE, MISSING, STALE, BEFORE_RESET, WRONG_RUN, NO_GRIP, NEED_ZERO }
 
 internal data class RideCommand(
     val tick: Long,
@@ -67,10 +69,18 @@ internal class RidePhysics(private val track: RideTrack) {
             resetTick = resetTick, event = event)
     }
 
-    fun step(old: RideState, command: RideCommand?, reset: Boolean = false): RideState {
+    fun step(old: RideState, command: RideCommand?, reset: Boolean = false): RideState =
+        integrate(old, command, reset, 35.0, InputReason.SCRIPT)
+
+    fun stepLowSpeed(old: RideState, command: RideCommand?, reset: Boolean): RideState =
+        integrate(old, command, reset, LOW_SPEED_LIMIT_MPS, InputReason.LIVE)
+
+    private fun integrate(old: RideState, command: RideCommand?, reset: Boolean,
+                          speedLimit: Double, source: InputReason): RideState {
         val tick = old.tick + 1
         if (old.phase == RidePhase.CRASHED && reset) {
-            return place(old.safeS, 0.0, tick, old.epoch + 1, tick, RideEvent.RESET)
+            val resetS = if (source == InputReason.LIVE) minOf(old.safeS, old.location.s) else old.safeS
+            return place(resetS, 0.0, tick, old.epoch + 1, tick, RideEvent.RESET)
         }
         if (old.phase != RidePhase.DRIVING) return old.copy(tick = tick, event = RideEvent.NONE,
             input = RideInput(InputReason.MISSING))
@@ -88,7 +98,7 @@ internal class RidePhysics(private val track: RideTrack) {
         val reason = rejection ?: when {
             !grip -> InputReason.NO_GRIP
             !armed -> InputReason.NEED_ZERO
-            else -> InputReason.SCRIPT
+            else -> source
         }
         val input = RideInput(reason, grip, if (armed && grip && fresh?.throttleQualified == true)
             fresh.throttle.coerceIn(0.0, 1.0) else 0.0,
@@ -106,7 +116,7 @@ internal class RidePhysics(private val track: RideTrack) {
             else -> .90
         }
         val acceleration = 5*input.throttle*(1-input.brake) - 8*input.brake - rolling - .004*old.speed*old.speed
-        val speed = (old.speed + acceleration*RIDE_DT).coerceIn(0.0, 35.0)
+        val speed = (old.speed + acceleration*RIDE_DT).coerceIn(0.0, speedLimit)
         val v = (speed+old.speed)/2
         fun approach(value: Double, target: Double, tau: Double) = value + (target-value)*(1-exp(-RIDE_DT/tau))
         val lean = approach(old.lean, if (grip) checkNotNull(fresh).lean.coerceIn(-.88, .88) else 0.0, .20)

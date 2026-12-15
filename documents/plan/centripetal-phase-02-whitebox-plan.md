@@ -1,6 +1,16 @@
 # Phase 02：先用白模验证裸手驾驶
 
-状态：下一阶段计划，尚未实施。工程从已验收的 [Phase 01 欢迎页基线](centripetal-phase-01-initialization-plan_hf.markdown)开始。当前驾驶规则见[回线环](../concept/phantom-e1-practice-circuit.md)，赛道生成见[模块化技术指导](../concept/tracks/technical-guide.md)。
+状态（2026-12-15）：**A–C 的 64 cm 裸手驾驶白模达到原型收口条件，待集成。** 这次收口以能在 Swan 上重复通过 T1 为界。工程从已验收的 [Phase 01 欢迎页基线](centripetal-phase-01-initialization-plan_hf.markdown)开始。驾驶规则见[回线环](../concept/phantom-e1-practice-circuit.md)，赛道生成见[模块化技术指导](../concept/tracks/technical-guide.md)。
+
+| 关口 | 收口证据 |
+| --- | --- |
+| A · 代码车辆白模 | [模拟器已验收](centripetal-phase-02a-whitebox-handoff.md)：入场、节点绑定、回放、退出重进、故障诊断。 |
+| B · 静止把台 | [Swan 64 cm 佩戴验收](centripetal-phase-02b-grip-lab-handoff.md)：半刹扫把连续 1,242 帧，松指、撤手归零，远处不重获。 |
+| C · 低速移动驾驶 | [Swan 试驾记录](centripetal-phase-02c-ride-loop-handoff.md)：64 cm 两趟越过 T1；一趟弯中左控右刹，一趟正常抵达训练终点。脚本验证过冲回线、碰撞与摔车复位，故障注入验证旧输入排除；不能替代真人摔车复位或真实遮挡失追。 |
+
+剩余开放项：第二种握距按同条件完成移动驾驶对照、真件换模、转头时手部偏移定因、控把求解 0.5 ms 预算、真人摔车复位。继续保留头部采样。短行程油门与可调抖动抑制记作后续手感选项。
+
+集成后由 [下一轮：回线环自由练习](centripetal-free-practice-plan.md) 接手整圈、有效圈和个人最佳。
 
 ## 要先证明什么
 

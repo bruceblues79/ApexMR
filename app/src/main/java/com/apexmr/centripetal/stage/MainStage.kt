@@ -40,7 +40,9 @@ import com.apexmr.centripetal.practice.MotoViewModel
 import com.apexmr.centripetal.practice.RecordingState
 import com.apexmr.centripetal.practice.RECORDING_SECONDS
 import com.apexmr.centripetal.platform.debugRideRequest
+import com.apexmr.centripetal.platform.DebugRideRequest
 import com.apexmr.centripetal.ride.RideInputSystem
+import com.apexmr.centripetal.ride.RideObservationControlSystem
 import com.apexmr.centripetal.ride.RidePhase
 import com.apexmr.centripetal.ride.RidePhysicsSystem
 import com.apexmr.centripetal.ride.RidePresentationSystem
@@ -95,7 +97,7 @@ private fun WelcomeStage(onEnter: () -> Unit) {
 }
 
 @Composable
-private fun PracticeStage(debugReplay: RideReplay?, onExit: () -> Unit) {
+private fun PracticeStage(debugReplay: DebugRideRequest?, onExit: () -> Unit) {
     val context = LocalContext.current
     val store = remember { ViewModelStore() }
     val model = remember(store) {
@@ -109,10 +111,13 @@ private fun PracticeStage(debugReplay: RideReplay?, onExit: () -> Unit) {
     var mountError by remember { mutableStateOf<String?>(null) }
     var rideError by remember { mutableStateOf<String?>(null) }
     var permissionDenied by remember { mutableStateOf(false) }
+    var permissionForRide by remember { mutableStateOf(false) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         permissionDenied = !it
-        if (it) model.setMode(BenchMode.LIVE)
+        if (it && permissionForRide) rideError = model.startLowSpeed()
+        else if (it) model.setMode(BenchMode.LIVE)
+        permissionForRide = false
     }
     val status by model.status.collectAsState()
     val recording by model.recording.collectAsState()
@@ -134,6 +139,7 @@ private fun PracticeStage(debugReplay: RideReplay?, onExit: () -> Unit) {
         registerSystem<MotoControlSystem>()
         registerSystem<MotoPoseSystem>()
         registerSystem<RideInputSystem>()
+        registerSystem<RideObservationControlSystem>()
         registerSystem<RidePhysicsSystem>()
         registerSystem<RidePresentationSystem>()
         onDispose {
@@ -142,6 +148,7 @@ private fun PracticeStage(debugReplay: RideReplay?, onExit: () -> Unit) {
             } finally {
                 unregisterSystem<RidePresentationSystem>()
                 unregisterSystem<RidePhysicsSystem>()
+                unregisterSystem<RideObservationControlSystem>()
                 unregisterSystem<RideInputSystem>()
                 unregisterSystem<MotoPoseSystem>()
                 unregisterSystem<MotoControlSystem>()
@@ -162,7 +169,9 @@ private fun PracticeStage(debugReplay: RideReplay?, onExit: () -> Unit) {
             }
             mountError = model.enter(content, attachments.entity(id = "PracticeControls"))
             if (debugReplay != null && mountError == null) {
-                rideError = model.startRide(debugReplay)
+                rideError = if (debugReplay.replay == null && context.checkSelfPermission(HAND_PERMISSION) !=
+                    PackageManager.PERMISSION_GRANTED) "Allow hand tracking to start the low-speed trial"
+                else model.startRide(debugReplay.replay, debugReplay.observation)
                 debugRideRequest.value = null
             }
         },
@@ -175,14 +184,26 @@ private fun PracticeStage(debugReplay: RideReplay?, onExit: () -> Unit) {
                 ) {
                     val active = ride
                     if (active != null) {
-                        Text("Replay · ${active.replay.title}")
+                        Text(active.replay?.let { "Replay · ${it.title}" } ?: "T1 · Low-speed trial")
                         Text(when {
                             active.resetting -> "Resetting"
                             active.phase == RidePhase.CRASHED -> "Stopped after crash"
                             active.phase == RidePhase.FINISHED -> "T1 complete"
-                            active.ended -> "Replay complete"
+                            active.ended -> if (active.replay == null) "Trial time reached" else "Replay complete"
                             else -> "${active.speedKmh} km/h · ${active.surface.name.lowercase()}"
                         })
+                        active.liveInput?.let { input ->
+                            if (!active.ended && active.phase == RidePhase.DRIVING && !active.resetting) {
+                                active.handFeedback?.let { (left, right) ->
+                                    Text("Left hand: ${left.label}")
+                                    Text("Right hand: ${right.label}")
+                                }
+                                Text("Throttle ${(input.throttle * 100).toInt()}% · Brake ${(input.brake * 100).toInt()}%")
+                            }
+                        }
+                        if (active.replay == null && active.phase == RidePhase.CRASHED && !active.ended) {
+                            Button(onClick = model::requestRideReset) { Text("Reset after crash") }
+                        }
                         Button(onClick = model::stopRide) { Text("Back to grip lab") }
                     } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -212,7 +233,10 @@ private fun PracticeStage(debugReplay: RideReplay?, onExit: () -> Unit) {
                                 if (context.checkSelfPermission(HAND_PERMISSION) == PackageManager.PERMISSION_GRANTED) {
                                     permissionDenied = false
                                     model.setMode(BenchMode.LIVE)
-                                } else permission.launch(HAND_PERMISSION)
+                            } else {
+                                permissionForRide = false
+                                permission.launch(HAND_PERMISSION)
+                            }
                             }) { Text("Use hands") }
                         }
                         val mode = when (status.mode) {
@@ -243,6 +267,15 @@ private fun PracticeStage(debugReplay: RideReplay?, onExit: () -> Unit) {
                                 if (status.awaitingZero) "   Return wrist to zero" else "")
                         }
                         if (permissionDenied) Text("Hand tracking permission was denied")
+                        Button(enabled = status.width == BASE_GRIP_WIDTH, onClick = {
+                            if (context.checkSelfPermission(HAND_PERMISSION) == PackageManager.PERMISSION_GRANTED) {
+                                permissionDenied = false
+                                rideError = model.startLowSpeed()
+                            } else {
+                                permissionForRide = true
+                                permission.launch(HAND_PERMISSION)
+                            }
+                        }) { Text("Start low-speed trial") }
                         Text("T1 · Scripted ride")
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             for (replay in RideReplay.entries) {

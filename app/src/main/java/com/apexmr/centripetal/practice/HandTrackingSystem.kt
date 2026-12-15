@@ -3,6 +3,7 @@ package com.apexmr.centripetal.practice
 import android.os.SystemClock
 import android.util.Log
 import com.apexmr.centripetal.ride.isDriving
+import com.apexmr.centripetal.ride.observesLiveHands
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.EntityQueryCondition
 import com.pico.spatial.core.ecs.SceneUpdateContext
@@ -38,8 +39,9 @@ class HandTrackingSystem : System() {
         val lifetime = rig?.lifetime?.value
         if (owner !== rig || generation != lifetime?.generation) stop()
         val root = rig?.nodes?.get(Node.BIKE)?.takeIf { it.scene == context.scene }
-        if (root == null || lifetime?.foreground != true || rig.mode != BenchMode.LIVE || rig.isDriving() ||
-            rig.requestMode.get() != null) {
+        val observes = rig?.observesLiveHands() == true
+        if (root == null || lifetime?.foreground != true || (!observes &&
+            (rig.mode != BenchMode.LIVE || rig.isDriving() || rig.requestMode.get() != null))) {
             stop()
             return
         }
