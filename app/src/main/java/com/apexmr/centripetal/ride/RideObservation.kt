@@ -9,6 +9,8 @@ import com.apexmr.centripetal.practice.HandInput
 import com.apexmr.centripetal.practice.HandReason
 import com.apexmr.centripetal.practice.HandState
 import com.apexmr.centripetal.practice.MotoGeometry
+import com.apexmr.centripetal.practice.MotoPose
+import com.apexmr.centripetal.practice.ThrottleZeroEvent
 
 internal enum class ObservationMode { LIVE, CAPTURE, FAULTS }
 
@@ -29,10 +31,16 @@ internal data class ControlSample(
     val blockedLeft: Boolean = false,
     val blockedRight: Boolean = false,
     val hasZeroReference: Boolean = true,
+    val needsResetZero: Boolean = false,
 )
 
-internal class ObservedGrip(geometry: MotoGeometry, private val requireOpenOnEntry: Boolean = false) {
-    private val grip = GripControl(geometry)
+internal class ObservedGrip(
+    geometry: MotoGeometry, private val requireOpenOnEntry: Boolean = false, captureBrake: Boolean = false,
+    preferLeftDirection: Boolean = false, requireGripBeforeBrake: Boolean = false,
+    private val recenterThrottleOnRelease: Boolean = false,
+) {
+    private val grip = GripControl(geometry, captureBrake = captureBrake, preferLeftDirection = preferLeftDirection,
+        requireGripBeforeBrake = requireGripBeforeBrake)
     private var previousWindow: ObservationWindow? = null
     private var lastFrame: HandFrame? = null
     private var lastFresh = false
@@ -40,12 +48,16 @@ internal class ObservedGrip(geometry: MotoGeometry, private val requireOpenOnEnt
     private var needRightRelease = false
     private var lastSample: ControlSample? = null
     private var learnedBeforeReset = false
+    private var needsResetZero = false
 
-    fun publish(frame: HandFrame?, now: Long, window: ObservationWindow): ControlSample {
+    fun publish(frame: HandFrame?, now: Long, window: ObservationWindow, parkedPose: MotoPose? = null,
+                displayedBrakePose: MotoPose? = null): ControlSample {
         val previous = previousWindow
         if (previous != window) {
             grip.advance(null, now)
             lastSample = null
+            if (previous == null || previous.epoch != window.epoch || previous.generation != window.generation)
+                needsResetZero = recenterThrottleOnRelease && window.epoch != 0
             if (window.epoch != (previous?.epoch ?: 0) ||
                 (requireOpenOnEntry && previous?.generation != window.generation)) {
                 needLeftRelease = true
@@ -65,10 +77,13 @@ internal class ObservedGrip(geometry: MotoGeometry, private val requireOpenOnEnt
         )
         lastFrame = frame
         lastFresh = fresh
-        val output = grip.advance(masked, now)
-        if (window.epoch == 0 && output.twist != null) learnedBeforeReset = true
+        val output = grip.advance(masked, now, parkedPose, allowThrottleRecenter = recenterThrottleOnRelease,
+            requireThrottleRecenter = needsResetZero, displayedBrakePose = displayedBrakePose)
+        if (!recenterThrottleOnRelease && window.epoch == 0 && output.twist != null) learnedBeforeReset = true
+        if (output.throttleZeroEvent == ThrottleZeroEvent.RECENTERED) needsResetZero = false
+        val hasZeroReference = if (recenterThrottleOnRelease) !needsResetZero else window.epoch == 0 || learnedBeforeReset
         return ControlSample(window.generation, window.epoch, frame?.sourceTime, frame?.receivedNs, now,
-            output, needLeftRelease, needRightRelease, window.epoch == 0 || learnedBeforeReset)
+            output, needLeftRelease, needRightRelease, hasZeroReference, needsResetZero)
             .also { lastSample = it }
     }
 
@@ -77,7 +92,7 @@ internal class ObservedGrip(geometry: MotoGeometry, private val requireOpenOnEnt
 
 internal enum class ObservationReason {
     OK, NOT_DRIVING, MISSING, STALE, FUTURE, BEFORE_RESET, WRONG_GENERATION, NEED_RELEASE,
-    RIGHT_MISSING, NO_GRIP, NEED_ZERO, NO_ZERO_REFERENCE, NOT_ON_BRAKE,
+    RIGHT_MISSING, NO_GRIP, NEED_ZERO, NEED_RESET_ZERO, NO_ZERO_REFERENCE, NOT_ON_BRAKE,
 }
 
 internal data class ObservedInput(
@@ -97,6 +112,8 @@ internal enum class RideHandFeedback(val label: String) {
     WAITING("Waiting for tracking"), STALE("Tracking paused"), RELEASE("Open hand first"),
     OPEN("Close hand on grip"), FAR("Move to grip"), STEERING("Steering"), LEVER("On lever"),
     BRAKE("On brake"), ZERO("Steering · return wrist to zero"),
+    SETTLING("Hold wrist steady"),
+    RESET_ZERO("Open right hand, then grip again"),
     NO_ZERO("Steering · restart trial to set throttle zero"),
 }
 
@@ -109,6 +126,7 @@ private fun feedbackForRejectedSample(reason: ObservationReason) = when (reason)
 private fun HandDecision.feedback(blocked: Boolean, right: Boolean, throttle: ObservationReason) = when {
     blocked -> RideHandFeedback.RELEASE
     state == HandState.GRIP && right && throttle == ObservationReason.NEED_ZERO -> RideHandFeedback.ZERO
+    state == HandState.GRIP && right && throttle == ObservationReason.NEED_RESET_ZERO -> RideHandFeedback.RESET_ZERO
     state == HandState.GRIP && right && throttle == ObservationReason.NO_ZERO_REFERENCE -> RideHandFeedback.NO_ZERO
     state == HandState.GRIP -> RideHandFeedback.STEERING
     state == HandState.LEVER -> if (right) RideHandFeedback.BRAKE else RideHandFeedback.LEVER
@@ -145,6 +163,7 @@ internal fun qualifyObservedInput(sample: ControlSample?, now: Long, window: Obs
         sample.blockedRight -> ObservationReason.NEED_RELEASE
         right.missing() -> ObservationReason.RIGHT_MISSING
         right.state != HandState.GRIP -> ObservationReason.NO_GRIP
+        sample.needsResetZero -> ObservationReason.NEED_RESET_ZERO
         !sample.hasZeroReference -> ObservationReason.NO_ZERO_REFERENCE
         out.awaitingZero -> ObservationReason.NEED_ZERO
         else -> ObservationReason.OK
@@ -160,7 +179,8 @@ internal fun qualifyObservedInput(sample: ControlSample?, now: Long, window: Obs
         if (direction) -out.pose.steer.toDouble() else 0.0, if (direction) -out.pose.roll.toDouble() else 0.0,
         directionReason, throttleReason, brakeReason,
         left.feedback(sample.blockedLeft, false, throttleReason),
-        right.feedback(sample.blockedRight, true, throttleReason))
+        if (out.throttleZeroEvent == ThrottleZeroEvent.SETTLING) RideHandFeedback.SETTLING
+        else right.feedback(sample.blockedRight, true, throttleReason))
 }
 
 internal fun ObservedInput.lowSpeedCommand(state: RideState): RideCommand {

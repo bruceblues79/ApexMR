@@ -97,6 +97,60 @@ class GripBenchTest {
         }
     }
 
+    @Test fun freePracticeKeepsLeftAuthorityAcrossThrottleAndRebasesOnHandoff() {
+        val geometry = MotoGeometry(BASE_GRIP_WIDTH)
+        var index = 0L
+        val control = GripControl(geometry, preferLeftDirection = true)
+        fun step(left: MotoPose?, right: MotoPose, twist: Float, drop: Float = 0f): BenchOutput {
+            val now = ++index * BenchTrace.periodNs
+            fun hand(side: HandSide, pose: MotoPose, twist: Float, drop: Float) = HandInput(
+                geometry.position(side.grip, pose) + Meters(y = -drop),
+                geometry.direction(side.grip, Meters(y = kotlin.math.cos(twist), z = kotlin.math.sin(twist)), pose),
+                .8f, .8f, null,
+            )
+            return control.advance(HandFrame(now, now, left?.let { hand(HandSide.LEFT, it, 0f, 0f) },
+                hand(HandSide.RIGHT, right, twist, drop)), now)
+        }
+        val neutral = MotoPose()
+        val both = step(neutral, neutral, 0f)
+        assertEquals(GripAuthority.LEFT, both.authority)
+        val idleDrift = step(neutral, neutral, 0f, .03f)
+        assertEquals(GripAuthority.LEFT, idleDrift.authority)
+        assertEquals(HandState.GRIP, idleDrift.right.state)
+        assertEquals(both.pose, idleDrift.pose)
+        val onset = step(neutral, neutral, .55f, .03f)
+        assertEquals(GripAuthority.LEFT, onset.authority)
+        assertEquals(both.pose, onset.pose)
+        repeat(8) {
+            val held = step(neutral, neutral, .55f, .03f)
+            assertEquals(1f, held.throttle, 0f)
+            assertEquals(onset.pose, held.pose)
+            assertEquals(HandState.GRIP, held.right.state)
+        }
+        val turn = MotoPose(roll = .05f, steer = .025f)
+        val leftTurn = step(turn, neutral, .55f, .03f)
+        assertEquals(GripAuthority.LEFT, leftTurn.authority)
+        assertTrue(leftTurn.pose.roll > .03f)
+        val rightTakesOver = step(null, neutral, .55f, .03f)
+        assertEquals(GripAuthority.RIGHT, rightTakesOver.authority)
+        assertEquals(leftTurn.pose, rightTakesOver.pose)
+        assertEquals(1f, rightTakesOver.throttle, 0f)
+        val rightTurn = step(null, turn, .55f, .03f)
+        assertTrue(rightTurn.pose.roll > rightTakesOver.pose.roll + .02f)
+        val leftReturns = step(rightTurn.pose, turn, .55f, .03f)
+        assertEquals(GripAuthority.LEFT, leftReturns.authority)
+        assertEquals(rightTurn.pose, leftReturns.pose)
+        step(leftReturns.pose, leftReturns.pose, .063f, .03f)
+        val coast = step(leftReturns.pose, leftReturns.pose, 0f, .03f)
+        assertEquals(GripAuthority.LEFT, coast.authority)
+        assertEquals(Response.SINGLE, coast.response)
+        assertEquals(0f, coast.throttle, 0f)
+        assertEquals(leftReturns.pose, coast.pose)
+        val counterTurn = step(coast.pose.copy(roll = coast.pose.roll - .04f), coast.pose, 0f)
+        assertEquals(GripAuthority.LEFT, counterTurn.authority)
+        assertTrue(counterTurn.pose.roll < coast.pose.roll - .025f)
+    }
+
     @Test fun ambiguousPositionKeepsThePreviousSingleHandBranch() {
         val geometry = MotoGeometry(0f)
         val solver = GripSolver(geometry)
@@ -230,7 +284,7 @@ class GripBenchTest {
     @Test fun renderedRodContactSurvivesPalmDriftAndEndsOnActualSeparationOrTrackingLoss() {
         for (width in widths) {
             val geometry = MotoGeometry(width)
-            val control = GripControl(geometry)
+            val control = GripControl(geometry, captureBrake = true)
             val contact = geometry.position(Node.RIGHT_CONTACT, MotoPose())
             val palm = geometry.position(Node.RIGHT_GRIP, MotoPose())
             var i = 0
@@ -246,12 +300,24 @@ class GripBenchTest {
                     reachingLever = true, indexDistal = tip + Meters(x = .020f))
                 return control.advance(HandFrame(received, received, null, hand.takeIf { tracked }), time)
             }
-            fun dock() { repeat(3) { sample(.35f) } }
+            fun dock() {
+                repeat(3) { i ->
+                    val out = sample(.35f)
+                    val trace = checkNotNull(out.rightBrakeTrace)
+                    assertEquals(i + 1, trace.dockFrames)
+                    assertTrue(checkNotNull(trace.releasedGapM) < .01f)
+                    assertEquals(0f, out.brake, 0f)
+                    if (i == 2) assertEquals(.35f, checkNotNull(trace.neutralCurl), 0f)
+                }
+            }
             dock()
             repeat(5) {
                 val held = sample(.85f, gap = .051f)
                 assertEquals(BrakeContact.LEVER_BODY, held.right.brakeContact)
                 assertEquals(1f, held.brake, 0f)
+                val trace = checkNotNull(held.rightBrakeTrace)
+                assertTrue(checkNotNull(trace.rodGapM) < checkNotNull(trace.landmarkGapM))
+                assertEquals(held.brake, checkNotNull(trace.candidateDemand), 0f)
             }
             val opened = sample(.35f)
             assertEquals(0f, opened.brake, 0f)
@@ -264,17 +330,20 @@ class GripBenchTest {
             repeat(3) { assertEquals(BrakeContact.GRACE, sample(.85f, gap = .061f).right.brakeContact) }
             val unsupported = sample(.85f, gap = .061f)
             assertEquals(HandReason.LEVER_OFF_TRACK, unsupported.right.reason)
+            assertEquals(BrakeExit.GRACE_EXPIRED, unsupported.rightBrakeTrace?.exit)
             assertEquals(0f, unsupported.brake, 0f)
             dock()
             assertEquals(1f, sample(.85f, gap = .051f).brake, 0f)
             val hardExit = sample(.85f, gap = .10f)
             assertEquals(HandReason.LEVER_OFF_TRACK, hardExit.right.reason)
+            assertEquals(BrakeExit.HARD_SEPARATION, hardExit.rightBrakeTrace?.exit)
             assertEquals(0f, hardExit.brake, 0f)
             repeat(4) { assertEquals(0f, sample(.85f, gap = .10f).brake, 0f) }
             dock()
             assertEquals(1f, sample(.85f).brake, 0f)
             val missing = sample(.85f, tracked = false)
             assertEquals(HandReason.LOST, missing.right.reason)
+            assertEquals(BrakeExit.HAND_UNAVAILABLE, missing.rightBrakeTrace?.exit)
             assertEquals(0f, missing.brake, 0f)
             dock()
             assertEquals(1f, sample(.85f).brake, 0f)
@@ -288,7 +357,7 @@ class GripBenchTest {
         for (width in widths) for (motion in listOf(MotoPose(roll = .08f), MotoPose(steer = .07f))) {
             val model = MotoGeometry(width)
             val zero = MotoPose()
-            val control = GripControl(model)
+            val control = GripControl(model, preferLeftDirection = true)
             val right = HandInput(model.position(Node.RIGHT_GRIP, zero), Meters(y = 1f), .3f, .2f,
                 model.position(Node.RIGHT_CONTACT, zero), reachingLever = true)
             fun step(i: Int, leftPose: MotoPose, r: HandInput?): BenchOutput {
@@ -296,12 +365,17 @@ class GripBenchTest {
                 val time = BenchTrace.periodNs * i
                 return control.advance(HandFrame(time, time, left, r), time)
             }
-            step(1, zero, null)
+            val grip = right.copy(curl = .8f, indexCurl = .8f, finger = null, reachingLever = false)
+            val before = step(1, zero, grip)
+            assertEquals(HandState.GRIP, before.right.state)
+            assertEquals(GripAuthority.LEFT, before.authority)
             step(2, zero, right)
             step(3, zero, right)
             val docked = step(4, motion, right)
             assertEquals(HandState.GRIP, docked.left.state)
             assertEquals(HandState.LEVER, docked.right.state)
+            assertEquals(GripAuthority.LEFT, docked.authority)
+            assertEquals(Response.SINGLE, docked.response)
             assertTrue(abs(docked.pose.roll) + abs(docked.pose.steer) > .035f)
             assertEquals(0f, docked.brake, 0f)
             assertEquals(0f, docked.throttle, 0f)
@@ -409,6 +483,121 @@ class GripBenchTest {
             assertEquals(HandState.LEVER, docked.right.state)
             assertEquals(0f, docked.brake, 0f)
             assertTrue(sample(.72f, nearRod).brake > .4f)
+        }
+    }
+
+    @Test fun firstFistNearLeverNeverBrakesInFreePractice() {
+        val legacy = BrakeIntentFixture(requireGrip = false)
+        repeat(4) { legacy.sample(support = .30f, index = .16f) }
+        assertTrue(legacy.sample(support = .85f, index = .82f).brake > .9f)
+
+        val ride = BrakeIntentFixture()
+        repeat(10) {
+            for ((support, index) in listOf(.12f to .09f, .30f to .16f, .51f to .20f)) {
+                repeat(4) {
+                    val beforeGrip = ride.sample(support, index)
+                    assertEquals(HandState.FREE, beforeGrip.right.state)
+                    assertEquals(0f, beforeGrip.brake, 0f)
+                    assertEquals(0, beforeGrip.rightBrakeTrace?.dockFrames)
+                }
+            }
+            repeat(4) {
+                val fist = ride.sample(support = .85f, index = .82f)
+                assertEquals(HandState.GRIP, fist.right.state)
+                assertEquals(0f, fist.brake, 0f)
+                assertEquals(GripAuthority.LEFT, fist.authority)
+            }
+        }
+    }
+
+    @Test fun brakeAfterGripRespondsOnFirstPullAndRequiresNewIntentAfterLoss() {
+        val ride = BrakeIntentFixture()
+        repeat(10) {
+            assertEquals(HandState.GRIP, ride.sample(.85f, .82f).right.state)
+            // The first two reaching frames cannot carry over from the approach.
+            repeat(2) {
+                val reaching = ride.sample(.62f, .20f)
+                assertEquals(HandState.GRIP, reaching.right.state)
+                assertEquals(true, reaching.rightBrakeTrace?.extensionReady)
+            }
+            val docked = ride.sample(.62f, .20f)
+            assertEquals(HandState.LEVER, docked.right.state)
+            assertEquals(0f, docked.brake, 0f)
+            val light = ride.sample(.84f, .35f, twist = .4f)
+            assertEquals(.25f, light.brake, .0001f)
+            assertEquals(0f, light.throttle, 0f)
+            assertEquals(GripAuthority.LEFT, light.authority)
+            assertEquals(1f, ride.sample(.84f, .80f).brake, 0f)
+
+            val lost = ride.sample(.84f, .80f, stale = true)
+            assertEquals(HandState.FREE, lost.right.state)
+            assertEquals(0f, lost.brake, 0f)
+            repeat(4) {
+                val extendedRegrip = ride.sample(.62f, .20f)
+                assertEquals(HandState.GRIP, extendedRegrip.right.state)
+                assertEquals(false, extendedRegrip.rightBrakeTrace?.extensionReady)
+                assertEquals(0f, extendedRegrip.brake, 0f)
+            }
+        }
+    }
+
+    @Test fun brakeUsesVisibleRodAndCapturesTheFirstPullAfterASingleContact() {
+        val display = MotoPose(roll = .18f)
+        for (useDisplayedPose in listOf(false, true)) {
+            val ride = BrakeIntentFixture()
+            val reference = display.takeIf { useDisplayedPose }
+            assertEquals(HandState.GRIP, ride.sample(.85f, .90f).right.state)
+            val touch = ride.sample(.75f, .50f, fingerPose = display, displayedPose = reference)
+            assertEquals(HandState.GRIP, touch.right.state)
+            assertEquals(0f, touch.brake, 0f)
+            assertEquals(useDisplayedPose, touch.rightBrakeTrace?.canDock)
+            val pull = ride.sample(.85f, .75f, twist = .4f, fingerPose = display, displayedPose = reference)
+            assertEquals(false, pull.rightBrakeTrace?.canDock)
+            assertEquals(useDisplayedPose, pull.rightBrakeTrace?.capturedByPull)
+            assertEquals(GripAuthority.LEFT, pull.authority)
+            if (useDisplayedPose) {
+                assertEquals(HandState.LEVER, pull.right.state)
+                assertEquals(.5f, pull.brake, .0001f)
+                assertEquals(0f, pull.throttle, 0f)
+            } else assertEquals(0f, pull.brake, 0f)
+        }
+    }
+
+    @Test fun nearRodPullCannotUseAnExpiredInterruptedOrUnconfirmedTouch() {
+        for (case in listOf("expired", "tracking loss", "hand off grip", "rod separation", "never touched")) {
+            val ride = BrakeIntentFixture()
+            ride.sample(.85f, .92f)
+            if (case != "never touched") assertEquals(true, ride.sample(.75f, .50f).rightBrakeTrace?.canDock)
+            when (case) {
+                "expired" -> repeat(8) { assertEquals(0f, ride.sample(.60f, .54f).brake, 0f) }
+                "tracking loss" -> ride.sample(.75f, .50f, stale = true)
+                "hand off grip" -> ride.sample(.20f, .50f)
+                "rod separation" -> ride.sample(.75f, .50f, fingerGap = .12f)
+            }
+            val pull = ride.sample(.85f, .92f)
+            assertEquals(case, 0f, pull.brake, 0f)
+            assertEquals(case, HandState.GRIP, pull.right.state)
+        }
+    }
+
+    private class BrakeIntentFixture(requireGrip: Boolean = true) {
+        private val model = MotoGeometry(BASE_GRIP_WIDTH)
+        private val zero = MotoPose()
+        private val grip = GripControl(model, captureBrake = true, preferLeftDirection = true,
+            requireGripBeforeBrake = requireGrip)
+        private var step = 0L
+
+        fun sample(support: Float, index: Float, twist: Float = 0f, stale: Boolean = false,
+                   fingerPose: MotoPose = zero, displayedPose: MotoPose? = null,
+                   fingerGap: Float = 0f): BenchOutput {
+            val t = ++step * BenchTrace.periodNs
+            val left = HandInput(model.position(Node.LEFT_GRIP, zero), Meters(y = 1f), .85f, .85f, null)
+            val right = HandInput(model.position(Node.RIGHT_GRIP, zero),
+                Meters(y = kotlin.math.cos(twist), z = kotlin.math.sin(twist)),
+                (3 * support + index) / 4, index, model.position(Node.RIGHT_CONTACT, fingerPose) + Meters(z = fingerGap),
+                reachingLever = index < .52f && support - index > .12f)
+            val received = if (stale) t - GRIP_SAMPLE_MAX_AGE_NS - 1 else t
+            return grip.advance(HandFrame(received, received, left, right), t, displayedBrakePose = displayedPose)
         }
     }
 

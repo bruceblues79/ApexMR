@@ -4,6 +4,7 @@ import android.util.Log
 import com.apexmr.centripetal.practice.HandInput
 import com.apexmr.centripetal.practice.HandFrame
 import com.apexmr.centripetal.practice.MotoGeometry
+import com.apexmr.centripetal.practice.MotoPose
 import java.io.File
 
 internal class RideObserver(
@@ -11,14 +12,28 @@ internal class RideObserver(
     geometry: MotoGeometry,
     private val filesDir: File,
     private val replay: RideReplay?,
+    fullLoop: Boolean = false,
 ) {
     private val fixture: ObservationFixture? = when (mode) {
         ObservationMode.LIVE -> null
         ObservationMode.CAPTURE -> CaptureFixture(File(filesDir, "grip-recording.txt"))
         ObservationMode.FAULTS -> FaultFixture()
     }
-    private val control = ObservedGrip(geometry, requireOpenOnEntry = replay == null)
+    private val liveFreePractice = fullLoop && replay == null
+    private val control = ObservedGrip(geometry, requireOpenOnEntry = replay == null,
+        captureBrake = liveFreePractice, preferLeftDirection = liveFreePractice, requireGripBeforeBrake = liveFreePractice,
+        recenterThrottleOnRelease = liveFreePractice)
     private val rows = ArrayList<String>()
+    private val prefix = "observe-${mode.name.lowercase()}-${replay?.name?.lowercase() ?:
+        if (fullLoop) "free-practice" else "low-speed"}-"
+    private val header = "tick,elapsed_realtime_ns,gate_now_ns,mode,probe,generation,epoch,opened_ns," +
+        "sample_generation,sample_epoch,source_ns,received_ns,published_ns,age_ns,left_state,right_state," +
+        "left_reason,right_reason,published_throttle,published_brake,awaiting_zero,twist_rad," +
+        "direction_reason,throttle_reason,brake_reason,direction,throttle,brake,steer_rad,lean_rad," +
+        (if (replay == null) "used_reason,used_direction,used_throttle,used_brake,event,$STEERING_HEADER"
+         else "script_reason,script_direction,script_throttle,script_brake,event") +
+        if (liveFreePractice) ",$CONTROL_TRACE_HEADER" else ""
+    private val stream = if (fullLoop && replay == null) RideEvidence(filesDir, prefix, header) else null
     private var window = ObservationWindow(-1, 0, 0, false)
     private var published: ControlSample? = null
     private var headSample: RideHeadSample? = null
@@ -33,8 +48,9 @@ internal class RideObserver(
         handFrame = null
     }
 
-    fun publish(frame: HandFrame?, now: Long, head: RideHeadSample?) {
-        published = control.publish(frame, now, window)
+    fun publish(frame: HandFrame?, now: Long, head: RideHeadSample?, displayedPose: MotoPose?, parked: Boolean) {
+        val pose = displayedPose.takeIf { liveFreePractice }
+        published = control.publish(frame, now, window, pose.takeIf { parked }, displayedBrakePose = pose)
         headSample = head
         handFrame = frame
     }
@@ -59,20 +75,20 @@ internal class RideObserver(
             input.brake, input.steer, input.lean, result.input.reason, result.input.direction,
             result.input.throttle, result.input.brake, result.event,
         ).joinToString(",") { it?.toString() ?: "" }
-        rows += if (replay == null) "$fields,${steeringTrace(now, result)}" else fields
+        val row = if (replay == null) "$fields,${steeringTrace(now, result)}" else fields
+        val tracedRow = if (liveFreePractice) "$row,${controlTrace(sample)}" else row
+        if (stream != null) stream.append(tracedRow) else rows += tracedRow
         window = window.copy(driving = result.phase == RidePhase.DRIVING)
     }
 
     fun save() {
-        val file = File.createTempFile("observe-${mode.name.lowercase()}-${replay?.name?.lowercase() ?: "low-speed"}-", ".csv", filesDir)
+        if (stream != null) {
+            stream.finish("observation $mode free practice")
+            return
+        }
+        val file = File.createTempFile(prefix, ".csv", filesDir)
         file.bufferedWriter().use { writer ->
-            writer.appendLine("tick,elapsed_realtime_ns,gate_now_ns,mode,probe,generation,epoch,opened_ns," +
-                "sample_generation,sample_epoch,source_ns,received_ns,published_ns,age_ns,left_state,right_state," +
-                "left_reason,right_reason,published_throttle,published_brake,awaiting_zero,twist_rad," +
-                "direction_reason,throttle_reason,brake_reason,direction,throttle,brake,steer_rad,lean_rad," +
-                (if (replay == null) "used_reason,used_direction,used_throttle,used_brake,event"
-                 else "script_reason,script_direction,script_throttle,script_brake,event") +
-                if (replay == null) ",$STEERING_HEADER" else "")
+            writer.appendLine(header)
             rows.forEach { writer.appendLine(it) }
         }
         Log.i("RideP2C", "Saved observation $mode $replay samples=${rows.size} path=${file.name}")
@@ -99,7 +115,28 @@ internal class RideObserver(
     private fun handFields(hand: HandInput?) = listOf(hand?.palm?.x, hand?.palm?.y, hand?.palm?.z,
         hand?.palmNormal?.x, hand?.palmNormal?.y, hand?.palmNormal?.z)
 
+    private fun controlTrace(sample: ControlSample?): String {
+        val out = sample?.output
+        val b = out?.rightBrakeTrace
+        val left = handFrame?.left
+        return listOf(out?.response, out?.leftDisplayError, out?.rightDisplayError, out?.right?.brakeContact,
+            b?.indexCurl, b?.intermediateRad, b?.distalRad, b?.reaching, b?.canDock, b?.dockFrames,
+            b?.releasedGapM, b?.contactFraction, b?.neutralCurl, b?.landmarkGapM, b?.rodGapM,
+            b?.candidateDemand, b?.exit, out?.authority, out?.reacquisitionPose?.roll,
+            out?.reacquisitionPose?.steer, b?.gripIndexPeak, b?.extensionReady, out?.throttleZeroEvent,
+            out?.throttleZeroRad, b?.approachRodGapM, b?.touchAgeNs, b?.capturedByPull,
+            left?.wrist?.x, left?.wrist?.y, left?.wrist?.z, left?.middleKnuckle?.x, left?.middleKnuckle?.y,
+            left?.middleKnuckle?.z).joinToString(",") { it?.toString() ?: "" }
+    }
+
     private companion object {
+        const val CONTROL_TRACE_HEADER = "grip_response,left_display_gap_m,right_display_gap_m,brake_contact," +
+            "brake_index_curl,brake_index_intermediate_rad,brake_index_distal_rad,brake_reaching," +
+            "brake_can_dock,brake_dock_frames,brake_released_gap_m,brake_contact_fraction,brake_neutral_curl," +
+            "brake_landmark_gap_m,brake_rod_gap_m,brake_candidate_demand,brake_exit,grip_authority," +
+            "reacquire_roll_rad,reacquire_steer_rad,brake_grip_index_peak,brake_extension_ready," +
+            "throttle_zero_event,throttle_zero_rad,brake_approach_rod_gap_m,brake_touch_age_ns,brake_captured_by_pull," +
+            "left_wrist_x_m,left_wrist_y_m,left_wrist_z_m,left_middle_knuckle_x_m,left_middle_knuckle_y_m,left_middle_knuckle_z_m"
         const val HEAD_TRACE_MAX_AGE_NS = 80_000_000L
         const val STEERING_HEADER = "head_state,head_received_ns,head_age_ns,head_yaw_rad,head_x_m,head_y_m," +
             "head_z_m,head_qx,head_qy,head_qz,head_qw,left_palm_x_m,left_palm_y_m,left_palm_z_m," +

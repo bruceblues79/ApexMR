@@ -128,7 +128,7 @@ class HandTrackingSystem : System() {
         val grasp = other.filterNotNull().average().toFloat()
         return HandInput(palm, plane * (1f / magnitude), (grasp * 3f + index) / 4f, index,
             indexTip, reachingLever = index < 0.52f && grasp - index > 0.12f,
-            indexDistal = indexDistal, indexBends = indexBends)
+            indexDistal = indexDistal, indexBends = indexBends, wrist = wrist, middleKnuckle = middle)
     }
 
     private fun curl(a: Meters, b: Meters, c: Meters, d: Meters): Float? = bends(a, b, c, d)?.curl

@@ -63,6 +63,7 @@ androidComponents.onVariants { variant ->
 tasks.withType<Test>().configureEach {
     dependsOn(bakeRideTrack)
     systemProperty("ride.track", layout.buildDirectory.file("generated/rideTrack/ride/rejoin-p2c.tsv").get().asFile.absolutePath)
+    systemProperty("ride.fullTrack", layout.buildDirectory.file("generated/rideTrack/ride/rejoin-loop.tsv").get().asFile.absolutePath)
     systemProperty("ride.evidence", layout.buildDirectory.dir("reports/ride-evidence").get().asFile.absolutePath)
 }
 

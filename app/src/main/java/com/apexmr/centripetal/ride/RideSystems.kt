@@ -28,7 +28,6 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
 
 private const val RIDE_LOG = "RideP2C"
-private const val ASSET_PATH = "ride/rejoin-p2c"
 
 internal data class RideStatus(
     val replay: RideReplay?,
@@ -39,27 +38,33 @@ internal data class RideStatus(
     val resetting: Boolean = false,
     val liveInput: RideInput? = null,
     val handFeedback: Pair<RideHandFeedback, RideHandFeedback>? = null,
+    val fullLoop: Boolean = false,
 )
 
 internal class RideRepository(private val assets: AssetManager, private val filesDir: File) {
-    private val track by lazy { assets.open("$ASSET_PATH.tsv").reader().use(RideTrack::read) }
+    private val t1 by lazy { loadTrack("rejoin-p2c") }
+    private val loop by lazy { loadTrack("rejoin-loop") }
+
+    private fun loadTrack(stem: String) = assets.open("ride/$stem.tsv").reader().use(RideTrack::read)
 
     fun mount(content: SpatialViewContent, rig: MotoRig, replay: RideReplay?,
-              status: MutableStateFlow<RideStatus?>, observation: ObservationMode?): MountedRide {
+              status: MutableStateFlow<RideStatus?>, observation: ObservationMode?, fullLoop: Boolean): MountedRide {
+        val track = if (fullLoop) loop else t1
+        val stem = if (fullLoop) "rejoin-loop" else "rejoin-p2c"
         val physics = RidePhysics(track)
         val observer = observation?.let {
             require(it != ObservationMode.CAPTURE || rig.geometry.gripWidth == BASE_GRIP_WIDTH)
             require(it != ObservationMode.FAULTS || replay == RideReplay.FALL)
-            RideObserver(it, rig.geometry, filesDir, replay)
+            RideObserver(it, rig.geometry, filesDir, replay, fullLoop)
         }
-        val world = assets.openFd("$ASSET_PATH.glb").use { Entity.load(it, ModelFormat.GLTF) }
+        val world = assets.openFd("ride/$stem.glb").use { Entity.load(it, ModelFormat.GLTF) }
         try {
-            world.setName("rejoin_p2c_world")
+            world.setName(stem.replace('-', '_') + "_world")
             val session = RideSession(rig, world, track, physics, replay, status, filesDir, observer)
             session.renderWorld()
             content.addEntity(world)
             rig.placement.components.set(session)
-            status.value = RideStatus(replay)
+            status.value = RideStatus(replay, fullLoop = fullLoop)
             return MountedRide(content, session)
         } catch (failure: Exception) {
             runCatching { content.removeEntity(world) }.onFailure(failure::addSuppressed)
@@ -75,9 +80,11 @@ internal class MountedRide(private val content: SpatialViewContent, private val 
     fun pauseHeadTrace() { session.headTrace?.stop() }
 
     fun close() {
-        session.active = false
-        pauseHeadTrace()
-        if (session.replay == null) session.saveEvidence()
+        synchronized(session) {
+            session.active = false
+            pauseHeadTrace()
+            if (session.replay == null) session.saveEvidence()
+        }
         if (session.rig.placement.valid) session.rig.placement.components.remove(RideSession::class.java)
         try {
             content.removeEntity(session.world)
@@ -108,11 +115,13 @@ internal class RideSession(
     var state = physics.start()
     var handFeedback: Pair<RideHandFeedback, RideHandFeedback>? = null
     var displayedTick = -1L
-    val duration = replay?.duration ?: LOW_SPEED_DURATION
+    var displayedPose: MotoPose? = null
+    val duration = replay?.duration ?: if (track.closed) Long.MAX_VALUE else LOW_SPEED_DURATION
     val headTrace = if (replay == null) RideHeadTrace() else null
-    val label = replay?.name ?: "LOW_SPEED"
+    val label = replay?.name ?: if (track.closed) "FREE_PRACTICE" else "LOW_SPEED"
     val resetRequest = AtomicBoolean(false)
     val trace = ArrayList<Pair<Long, String>>()
+    val stream = if (track.closed && replay == null) RideEvidence(filesDir, "ride-free-practice-", "elapsed_realtime_ns,$RIDE_HEADER") else null
     var reported = false
     var started = false
     override fun clone(): Component = error("A mounted ride cannot be cloned")
@@ -146,12 +155,13 @@ class RideInputSystem : System() {
         if (session.producedTick >= session.duration || session.pending.isNotEmpty()) return
         session.accumulator += context.deltaTime.toDouble().coerceIn(0.0, .05)
         val count = (session.accumulator / RIDE_DT).toInt()
-            .coerceAtMost((session.duration - session.producedTick).toInt())
+            .let { minOf(it.toLong(), session.duration - session.producedTick).toInt() }
         if (count == 0) return
         session.accumulator -= count * RIDE_DT
         session.pending = List(count) {
             val tick = ++session.producedTick
-            ReplayTick(session.replay?.input(tick), session.replay?.reset(tick) == true, SystemClock.elapsedRealtimeNanos())
+            ReplayTick(session.replay?.takeUnless { it.fullLoop }?.input(tick),
+                session.replay?.reset(tick) == true, SystemClock.elapsedRealtimeNanos())
         }
     }
 }
@@ -164,13 +174,19 @@ class RideObservationControlSystem : System() {
         if (!lifetime.foreground || session.generation != lifetime.generation) return
         val head = if (session.state.tick < session.duration) session.headTrace?.sample() else null
         observer.publish(session.rig.handInput?.takeIf { it.generation == lifetime.generation }?.frame,
-            SystemClock.elapsedRealtimeNanos(), head)
+            SystemClock.elapsedRealtimeNanos(), head, session.displayedPose, parked = session.state.speed == 0.0)
     }
 }
 
 class RidePhysicsSystem : System() {
     override fun update(context: SceneUpdateContext) {
         val session = context.ride() ?: return
+        synchronized(session) {
+            if (session.active) advance(session)
+        }
+    }
+
+    private fun advance(session: RideSession) {
         val lifetime = session.rig.lifetime.value
         if (!lifetime.foreground || session.generation != lifetime.generation) return
         if (session.pending.isEmpty()) return
@@ -188,16 +204,21 @@ class RidePhysicsSystem : System() {
             val live = session.replay == null
             val input = if (live) checkNotNull(session.observer).liveInput(before) else null
             session.handFeedback = input?.let { it.leftFeedback to it.rightFeedback }
-            val command = input?.lowSpeedCommand(previous) ?: sample.command
+            val command = input?.lowSpeedCommand(previous) ?: sample.command ?:
+                session.replay?.takeIf { it.fullLoop }?.input(previous.tick + 1, session.track, previous)
             val reset = if (live) session.resetRequest.getAndSet(false) else sample.reset
-            session.state = if (live) session.physics.stepLowSpeed(previous, command, reset)
-                else session.physics.step(previous, command, reset)
+            session.state = when {
+                live && session.track.closed -> session.physics.stepFreePractice(previous, command, reset)
+                live || session.track.closed -> session.physics.stepLowSpeed(previous, command, reset)
+                else -> session.physics.step(previous, command, reset)
+            }
             val ns = SystemClock.elapsedRealtimeNanos() - before
             val state = session.state
             session.observer?.observe(previous, state, before)
-            session.trace.add(ns to "${sample.realNs},${state.traceRow(command, ns)}")
+            val row = "${sample.realNs},${state.traceRow(command, ns)}"
+            if (session.stream != null) session.stream.append(row) else session.trace.add(ns to row)
             if (live && state.tick == 100L) {
-                Log.i(RIDE_LOG, "LOW_SPEED checkpoint tick=100 speed=${state.speed} input=${state.input}")
+                Log.i(RIDE_LOG, "${session.label} checkpoint tick=100 speed=${state.speed} input=${state.input}")
             }
             if (state.event != RideEvent.NONE) {
                 Log.i(RIDE_LOG, "${session.label} ${state.event} tick=${state.tick} " +
@@ -211,8 +232,14 @@ class RidePhysicsSystem : System() {
     }
 }
 
-@Synchronized
 private fun RideSession.saveEvidence() {
+            if (stream != null) {
+                if (reported) return
+                reported = true
+                stream.finish(label)
+                observer?.save()
+                return
+            }
             if (reported || trace.isEmpty()) return
             reported = true
             val rows = trace.toList()
@@ -250,14 +277,16 @@ class RidePresentationSystem : System() {
         }
         session.displayedTick = state.tick
         session.renderWorld()
-        rig.applyPose(MotoPose(
+        val pose = MotoPose(
             roll = (-state.lean).toFloat().coerceIn(-rig.geometry.rollLimit, rig.geometry.rollLimit),
             steer = (-state.steer).toFloat().coerceIn(-rig.geometry.steerLimit, rig.geometry.steerLimit),
             rightLever = state.input.brake.toFloat() * rig.geometry.leverTravel,
-        ))
+        )
+        rig.applyPose(pose)
+        session.displayedPose = pose
         session.status.value = RideStatus(session.replay, state.phase, (state.speed * 3.6).roundToInt(),
             state.surface, state.tick >= session.duration, state.resetTransition(),
-            state.input.takeIf { session.replay == null }, session.handFeedback)
+            state.input.takeIf { session.replay == null }, session.handFeedback, session.track.closed)
     }
 }
 

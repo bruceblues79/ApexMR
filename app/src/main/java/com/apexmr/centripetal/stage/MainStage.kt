@@ -111,13 +111,25 @@ private fun PracticeStage(debugReplay: DebugRideRequest?, onExit: () -> Unit) {
     var mountError by remember { mutableStateOf<String?>(null) }
     var rideError by remember { mutableStateOf<String?>(null) }
     var permissionDenied by remember { mutableStateOf(false) }
-    var permissionForRide by remember { mutableStateOf(false) }
+    var pendingRide by remember { mutableStateOf<Boolean?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         permissionDenied = !it
-        if (it && permissionForRide) rideError = model.startLowSpeed()
-        else if (it) model.setMode(BenchMode.LIVE)
-        permissionForRide = false
+        if (it) when (pendingRide) {
+            true -> rideError = model.startFreePractice()
+            false -> rideError = model.startLowSpeed()
+            null -> model.setMode(BenchMode.LIVE)
+        }
+        pendingRide = null
+    }
+    fun startLiveRide(fullLoop: Boolean) {
+        if (context.checkSelfPermission(HAND_PERMISSION) == PackageManager.PERMISSION_GRANTED) {
+            permissionDenied = false
+            rideError = if (fullLoop) model.startFreePractice() else model.startLowSpeed()
+        } else {
+            pendingRide = fullLoop
+            permission.launch(HAND_PERMISSION)
+        }
     }
     val status by model.status.collectAsState()
     val recording by model.recording.collectAsState()
@@ -170,8 +182,8 @@ private fun PracticeStage(debugReplay: DebugRideRequest?, onExit: () -> Unit) {
             mountError = model.enter(content, attachments.entity(id = "PracticeControls"))
             if (debugReplay != null && mountError == null) {
                 rideError = if (debugReplay.replay == null && context.checkSelfPermission(HAND_PERMISSION) !=
-                    PackageManager.PERMISSION_GRANTED) "Allow hand tracking to start the low-speed trial"
-                else model.startRide(debugReplay.replay, debugReplay.observation)
+                    PackageManager.PERMISSION_GRANTED) "Allow hand tracking to start riding"
+                else model.startRide(debugReplay.replay, debugReplay.observation, debugReplay.fullLoop)
                 debugRideRequest.value = null
             }
         },
@@ -184,7 +196,8 @@ private fun PracticeStage(debugReplay: DebugRideRequest?, onExit: () -> Unit) {
                 ) {
                     val active = ride
                     if (active != null) {
-                        Text(active.replay?.let { "Replay · ${it.title}" } ?: "T1 · Low-speed trial")
+                        Text(active.replay?.let { "Replay · ${it.title}" } ?:
+                            if (active.fullLoop) "Rejoin Loop · Free practice" else "T1 · Low-speed trial")
                         Text(when {
                             active.resetting -> "Resetting"
                             active.phase == RidePhase.CRASHED -> "Stopped after crash"
@@ -234,7 +247,7 @@ private fun PracticeStage(debugReplay: DebugRideRequest?, onExit: () -> Unit) {
                                     permissionDenied = false
                                     model.setMode(BenchMode.LIVE)
                             } else {
-                                permissionForRide = false
+                                pendingRide = null
                                 permission.launch(HAND_PERMISSION)
                             }
                             }) { Text("Use hands") }
@@ -267,18 +280,17 @@ private fun PracticeStage(debugReplay: DebugRideRequest?, onExit: () -> Unit) {
                                 if (status.awaitingZero) "   Return wrist to zero" else "")
                         }
                         if (permissionDenied) Text("Hand tracking permission was denied")
-                        Button(enabled = status.width == BASE_GRIP_WIDTH, onClick = {
-                            if (context.checkSelfPermission(HAND_PERMISSION) == PackageManager.PERMISSION_GRANTED) {
-                                permissionDenied = false
-                                rideError = model.startLowSpeed()
-                            } else {
-                                permissionForRide = true
-                                permission.launch(HAND_PERMISSION)
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Button(enabled = status.width == BASE_GRIP_WIDTH, onClick = { startLiveRide(true) }) {
+                                Text("Start free practice")
                             }
-                        }) { Text("Start low-speed trial") }
+                            Button(enabled = status.width == BASE_GRIP_WIDTH, onClick = { startLiveRide(false) }) {
+                                Text("Start low-speed trial")
+                            }
+                        }
                         Text("T1 · Scripted ride")
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            for (replay in RideReplay.entries) {
+                            for (replay in RideReplay.entries.filterNot { it.fullLoop }) {
                                 Button(onClick = { rideError = model.startRide(replay) }) { Text(replay.title) }
                             }
                         }

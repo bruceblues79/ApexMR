@@ -75,6 +75,9 @@ internal class RidePhysics(private val track: RideTrack) {
     fun stepLowSpeed(old: RideState, command: RideCommand?, reset: Boolean): RideState =
         integrate(old, command, reset, LOW_SPEED_LIMIT_MPS, InputReason.LIVE)
 
+    fun stepFreePractice(old: RideState, command: RideCommand?, reset: Boolean): RideState =
+        integrate(old, command, reset, Double.POSITIVE_INFINITY, InputReason.LIVE)
+
     private fun integrate(old: RideState, command: RideCommand?, reset: Boolean,
                           speedLimit: Double, source: InputReason): RideState {
         val tick = old.tick + 1
@@ -150,7 +153,7 @@ internal class RidePhysics(private val track: RideTrack) {
         val crashed = event == RideEvent.WALL || event == RideEvent.OUTER_EDGE || event == RideEvent.LOST_GRIP
         val surface = track.surface(location)
         val runoff = surface == Surface.RUNOFF
-        val finished = !crashed && location.s >= track.end
+        val finished = !track.closed && !crashed && location.s >= track.end
         if (!crashed) event = when {
             finished -> RideEvent.EXIT
             runoff && !old.inRunoff -> RideEvent.RUNOFF_ENTER

@@ -3,9 +3,18 @@ package com.apexmr.centripetal.ride
 import com.apexmr.centripetal.practice.BASE_GRIP_WIDTH
 import com.apexmr.centripetal.practice.BenchTrace
 import com.apexmr.centripetal.practice.GRIP_SAMPLE_MAX_AGE_NS
+import com.apexmr.centripetal.practice.HandFrame
+import com.apexmr.centripetal.practice.HandInput
+import com.apexmr.centripetal.practice.HandReason
+import com.apexmr.centripetal.practice.HandSide
+import com.apexmr.centripetal.practice.Meters
 import com.apexmr.centripetal.practice.MotoGeometry
+import com.apexmr.centripetal.practice.MotoPose
+import com.apexmr.centripetal.practice.ThrottleZeroEvent
 import org.junit.Assert.*
 import org.junit.Test
+import kotlin.math.cos
+import kotlin.math.sin
 
 class RideObservationTest {
     private data class Row(val probe: ObservationProbe, val input: ObservedInput, val now: Long,
@@ -103,5 +112,154 @@ class RideObservationTest {
         assertEquals(ObservationReason.OK, qualifyObservedInput(sample, end, row.window).throttleReason)
         assertNeutral(ObservationReason.STALE, qualifyObservedInput(sample.copy(publishedNs = end),
             end + 1, row.window))
+    }
+
+    @Test fun parkedRegripUsesVisiblePoseOnFirstAcquisitionWithoutOverridingHeldSteering() {
+        val fixture = ParkedFixture()
+        fixture.moveBars()
+        fixture.publish()
+        val old = fixture.publish(MotoPose())
+        assertEquals(HandReason.FAR, old.output.left.reason)
+        assertTrue(checkNotNull(old.output.left.residual) > .048f)
+
+        val visible = MotoPose(roll = .04f, steer = .02f)
+        val acquired = fixture.publish(visible, parkedPose = visible)
+        assertEquals(HandReason.ACQUIRED, acquired.output.left.reason)
+        assertEquals(0f, checkNotNull(acquired.output.left.residual), .00001f)
+        assertEquals(visible, acquired.output.pose)
+
+        val stillHeld = fixture.publish(visible, parkedPose = MotoPose())
+        assertEquals(HandReason.FOLLOWING, stillHeld.output.left.reason)
+        assertNull(stillHeld.output.reacquisitionPose)
+        assertEquals(visible.roll, stillHeld.output.pose.roll, .00001f)
+    }
+
+    @Test fun freePracticeResetLearnsNewZeroAtTheVisibleGripWithoutUsingOldWristAngle() {
+        val fixture = ParkedFixture(recenterThrottle = true)
+        fixture.moveBars()
+        val prior = fixture.publish(MotoPose(roll = .36f, steer = .18f), twist = .35f)
+        fixture.reset()
+        assertNeutral(ObservationReason.BEFORE_RESET, fixture.qualify(prior))
+        val visible = MotoPose()
+        val held = fixture.publish(visible, twist = .35f, parkedPose = visible)
+        assertNeutral(ObservationReason.NEED_RELEASE, fixture.qualify(held))
+        fixture.publish(visible, curl = 0f, parkedPose = visible)
+        repeat(5) {
+            val oldZero = fixture.publish(visible, parkedPose = visible)
+            assertTrue(fixture.qualify(oldZero).direction)
+            assertEquals(ObservationReason.NEED_RESET_ZERO, fixture.qualify(oldZero).throttleReason)
+            assertEquals(0f, oldZero.output.throttle, 0f)
+        }
+        repeat(4) { fixture.publish(visible, curl = 0f, parkedPose = visible) }
+        val regrip = fixture.publish(visible, twist = -.78f, parkedPose = visible)
+        assertEquals(HandReason.ACQUIRED, regrip.output.right.reason)
+        assertEquals(0f, checkNotNull(regrip.output.right.residual), .00001f)
+        assertEquals(RideHandFeedback.SETTLING, fixture.qualify(regrip).rightFeedback)
+        assertEquals(0.0, fixture.qualify(regrip).throttle, 0.0)
+        repeat(2) {
+            val settling = fixture.publish(visible, twist = -.78f, parkedPose = visible)
+            assertEquals(ObservationReason.NEED_RESET_ZERO, fixture.qualify(settling).throttleReason)
+            assertEquals(0f, settling.output.throttle, 0f)
+        }
+        val newZero = fixture.publish(visible, twist = -.78f, parkedPose = visible)
+        assertEquals(ThrottleZeroEvent.RECENTERED, newZero.output.throttleZeroEvent)
+        assertEquals(-.78f, checkNotNull(newZero.output.throttleZeroRad), .00001f)
+        assertEquals(ObservationReason.OK, fixture.qualify(newZero).throttleReason)
+        assertEquals(0.0, fixture.qualify(newZero).throttle, 0.0)
+        val gas = fixture.publish(visible, twist = -.52f, parkedPose = visible)
+        assertTrue(fixture.qualify(gas).throttle > .1)
+        assertNeutral(ObservationReason.STALE, fixture.qualify(gas, GRIP_SAMPLE_MAX_AGE_NS + 1))
+    }
+
+    @Test fun freePracticeResetNeedsFreshReleaseEvenWithoutAnyPreviousZero() {
+        val fixture = ParkedFixture(recenterThrottle = true)
+        val pose = MotoPose()
+        fixture.reset()
+        repeat(4) { fixture.publish(pose, curl = 0f) }
+        fixture.publish()
+        repeat(5) {
+            val gripAfterTrackingLoss = fixture.publish(pose, twist = .30f)
+            assertEquals(ObservationReason.NEED_RESET_ZERO, fixture.qualify(gripAfterTrackingLoss).throttleReason)
+            assertNull(gripAfterTrackingLoss.output.throttleZeroRad)
+        }
+        repeat(4) { fixture.publish(pose, curl = 0f) }
+        val calibrated = (1..4).map { fixture.publish(pose, twist = .30f) }.last()
+        assertEquals(ThrottleZeroEvent.RECENTERED, calibrated.output.throttleZeroEvent)
+        assertEquals(ObservationReason.OK, fixture.qualify(calibrated).throttleReason)
+        assertEquals(0.0, fixture.qualify(calibrated).throttle, 0.0)
+    }
+
+    @Test fun deliberateReleaseRebasesOnlyAfterWristSettlesAndThenAllowsProportionalThrottle() {
+        val fixture = ParkedFixture(recenterThrottle = true)
+        val pose = MotoPose()
+        assertEquals(ThrottleZeroEvent.INITIAL, fixture.publish(pose).output.throttleZeroEvent)
+        repeat(4) {
+            val open = fixture.publish(pose, curl = .10f)
+            assertFalse(fixture.qualify(open).direction)
+            assertEquals(0.0, fixture.qualify(open).throttle, 0.0)
+        }
+        for (angle in listOf(.31f, .36f, .43f, .49f, .45f, .40f)) {
+            val moving = fixture.publish(pose, twist = angle)
+            assertEquals(ThrottleZeroEvent.SETTLING, moving.output.throttleZeroEvent)
+            assertTrue(fixture.qualify(moving).direction)
+            assertEquals(0.0, fixture.qualify(moving).throttle, 0.0)
+        }
+        repeat(2) {
+            val settling = fixture.publish(pose, twist = .40f)
+            assertEquals(ThrottleZeroEvent.SETTLING, settling.output.throttleZeroEvent)
+        }
+        val zero = fixture.publish(pose, twist = .40f)
+        assertEquals(ThrottleZeroEvent.RECENTERED, zero.output.throttleZeroEvent)
+        assertEquals(.40f, checkNotNull(zero.output.throttleZeroRad), .00001f)
+        assertEquals(0.0, fixture.qualify(zero).throttle, 0.0)
+        val light = fixture.qualify(fixture.publish(pose, twist = .58f)).throttle
+        val full = fixture.qualify(fixture.publish(pose, twist = .88f)).throttle
+        assertTrue(light in .1.. .8)
+        assertEquals(1.0, full, .00001)
+    }
+
+    @Test fun dropoutAndSingleOpenSampleDoNotTurnATwistedGripIntoZero() {
+        val fixture = ParkedFixture(recenterThrottle = true)
+        val pose = MotoPose()
+        fixture.publish(pose)
+        assertTrue(fixture.qualify(fixture.publish(pose, twist = .35f)).throttle > .1)
+        for (missing in listOf(true, false)) {
+            val lost = if (missing) fixture.publish() else fixture.publish(pose, curl = .1f)
+            assertEquals(0.0, fixture.qualify(lost).throttle, 0.0)
+            repeat(5) {
+                val regrip = fixture.publish(pose, twist = .35f)
+                assertEquals(ObservationReason.NEED_ZERO, fixture.qualify(regrip).throttleReason)
+                assertEquals(0.0, fixture.qualify(regrip).throttle, 0.0)
+                assertEquals(0f, checkNotNull(regrip.output.throttleZeroRad), .00001f)
+            }
+        }
+    }
+
+    private class ParkedFixture(recenterThrottle: Boolean = false) {
+        private val geometry = MotoGeometry(BASE_GRIP_WIDTH)
+        private val control = ObservedGrip(geometry, preferLeftDirection = true,
+            recenterThrottleOnRelease = recenterThrottle)
+        private var window = ObservationWindow(1, 0, 0, true)
+        private var now = 0L
+
+        fun publish(pose: MotoPose? = null, twist: Float = 0f, curl: Float = .84f,
+                    parkedPose: MotoPose? = null): ControlSample {
+            now += 2 * OBS_TICK_NS
+            fun hand(side: HandSide, angle: Float) = pose?.let {
+                HandInput(geometry.position(side.grip, it),
+                    geometry.direction(side.grip, Meters(y = cos(angle), z = sin(angle)), it),
+                    curl, .78f, null, false)
+            }
+            return control.publish(HandFrame(now, now, hand(HandSide.LEFT, 0f), hand(HandSide.RIGHT, twist)),
+                now, window, parkedPose)
+        }
+
+        fun moveBars() {
+            repeat(31) { i -> publish(MotoPose(roll = i * .012f, steer = i * .006f)) }
+        }
+
+        fun reset() { window = window.copy(epoch = 1, openedNs = now) }
+
+        fun qualify(sample: ControlSample, age: Long = 0) = qualifyObservedInput(sample, now + age, window)
     }
 }
