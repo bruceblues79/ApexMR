@@ -277,11 +277,7 @@ class RidePresentationSystem : System() {
         }
         session.displayedTick = state.tick
         session.renderWorld()
-        val pose = MotoPose(
-            roll = (-state.lean).toFloat().coerceIn(-rig.geometry.rollLimit, rig.geometry.rollLimit),
-            steer = (-state.steer).toFloat().coerceIn(-rig.geometry.steerLimit, rig.geometry.steerLimit),
-            rightLever = state.input.brake.toFloat() * rig.geometry.leverTravel,
-        )
+        val pose = state.displayPose(rig.geometry)
         rig.applyPose(pose)
         session.displayedPose = pose
         session.status.value = RideStatus(session.replay, state.phase, (state.speed * 3.6).roundToInt(),

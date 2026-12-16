@@ -118,6 +118,9 @@ internal class RideObserver(
     private fun controlTrace(sample: ControlSample?): String {
         val out = sample?.output
         val b = out?.rightBrakeTrace
+        val grip = out?.leftGripTrace
+        val solved = grip?.solvedPoint
+        val displayed = grip?.displayedPoint
         val left = handFrame?.left
         return listOf(out?.response, out?.leftDisplayError, out?.rightDisplayError, out?.right?.brakeContact,
             b?.indexCurl, b?.intermediateRad, b?.distalRad, b?.reaching, b?.canDock, b?.dockFrames,
@@ -126,7 +129,9 @@ internal class RideObserver(
             out?.reacquisitionPose?.steer, b?.gripIndexPeak, b?.extensionReady, out?.throttleZeroEvent,
             out?.throttleZeroRad, b?.approachRodGapM, b?.touchAgeNs, b?.capturedByPull,
             left?.wrist?.x, left?.wrist?.y, left?.wrist?.z, left?.middleKnuckle?.x, left?.middleKnuckle?.y,
-            left?.middleKnuckle?.z).joinToString(",") { it?.toString() ?: "" }
+            left?.middleKnuckle?.z, b?.supportCurl, b?.splitReach,
+            solved?.x, solved?.y, solved?.z, displayed?.x, displayed?.y, displayed?.z,
+            grip?.singleFitGapM).joinToString(",") { it?.toString() ?: "" }
     }
 
     private companion object {
@@ -136,7 +141,9 @@ internal class RideObserver(
             "brake_landmark_gap_m,brake_rod_gap_m,brake_candidate_demand,brake_exit,grip_authority," +
             "reacquire_roll_rad,reacquire_steer_rad,brake_grip_index_peak,brake_extension_ready," +
             "throttle_zero_event,throttle_zero_rad,brake_approach_rod_gap_m,brake_touch_age_ns,brake_captured_by_pull," +
-            "left_wrist_x_m,left_wrist_y_m,left_wrist_z_m,left_middle_knuckle_x_m,left_middle_knuckle_y_m,left_middle_knuckle_z_m"
+            "left_wrist_x_m,left_wrist_y_m,left_wrist_z_m,left_middle_knuckle_x_m,left_middle_knuckle_y_m,left_middle_knuckle_z_m," +
+            "brake_support_curl,brake_split_reach,left_solved_grip_x_m,left_solved_grip_y_m,left_solved_grip_z_m," +
+            "left_rendered_grip_x_m,left_rendered_grip_y_m,left_rendered_grip_z_m,left_single_fit_gap_m"
         const val HEAD_TRACE_MAX_AGE_NS = 80_000_000L
         const val STEERING_HEADER = "head_state,head_received_ns,head_age_ns,head_yaw_rad,head_x_m,head_y_m," +
             "head_z_m,head_qx,head_qy,head_qz,head_qw,left_palm_x_m,left_palm_y_m,left_palm_z_m," +

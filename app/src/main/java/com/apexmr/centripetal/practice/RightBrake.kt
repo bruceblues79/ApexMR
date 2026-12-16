@@ -7,7 +7,7 @@ private const val CONTACT_TOLERANCE_M = 0.045f
 private const val HARD_SEPARATION_M = 0.065f
 private const val CONTACT_GRACE_NS = 40_000_000L
 
-internal enum class BrakeExit { HAND_UNAVAILABLE, FINGER_UNAVAILABLE, HARD_SEPARATION, GRACE_EXPIRED }
+internal enum class BrakeExit { HAND_UNAVAILABLE, FINGER_UNAVAILABLE, HARD_SEPARATION, GRACE_EXPIRED, FIST_CLOSURE }
 
 internal data class BrakeTrace(
     val indexCurl: Float? = null,
@@ -28,19 +28,22 @@ internal data class BrakeTrace(
     val approachRodGapM: Float? = null,
     val touchAgeNs: Long? = null,
     val capturedByPull: Boolean? = null,
+    val supportCurl: Float? = null,
+    val splitReach: Boolean? = null,
 )
 
 internal class RightBrake(private val geometry: MotoGeometry) {
-    private data class Dock(val neutral: Float, val contactFraction: Float, var separatedSince: Long? = null)
+    private data class Dock(val neutral: Float, val contactFraction: Float,
+        var supportCeiling: Float?, var separatedSince: Long? = null)
 
     internal data class Reading(val decision: HandDecision, val demand: Float = 0f, val trace: BrakeTrace? = null)
 
     private var dock: Dock? = null
     val isDocked get() = dock != null
 
-    fun attach(neutral: Float, contactFraction: Float) {
+    fun attach(neutral: Float, contactFraction: Float, supportCeiling: Float? = null) {
         check(dock == null)
-        dock = Dock(neutral, contactFraction)
+        dock = Dock(neutral, contactFraction, supportCeiling)
     }
 
     fun detach() {
@@ -53,6 +56,8 @@ internal class RightBrake(private val geometry: MotoGeometry) {
             contactFraction = held.contactFraction, neutralCurl = held.neutral, exit = BrakeExit.FINGER_UNAVAILABLE,
         ) else null)
         val start = held.neutral + BRAKE_CURL_DEAD_ZONE
+        if (held.supportCeiling?.let { hand.supportingFingersCurl > it } == true)
+            return exit(null, if (capture) BrakeTrace(exit = BrakeExit.FIST_CLOSURE) else null)
         val full = (held.neutral + CURL_TRAVEL).coerceAtMost(CURL_FULL_LIMIT)
         val demand = if (full > start) ((hand.indexCurl - start) / (full - start)).coerceIn(0f, 1f) else 0f
         val distal = hand.indexDistal
@@ -65,6 +70,7 @@ internal class RightBrake(private val geometry: MotoGeometry) {
         ) else null
         if (landmarkError <= CONTACT_TOLERANCE_M) {
             held.separatedSince = null
+            if (demand > 0f) held.supportCeiling = null
             return reading(landmarkError, BrakeContact.LANDMARK, demand, trace())
         }
         val rodError = if (demand > 0f && distal != null) {
@@ -75,12 +81,14 @@ internal class RightBrake(private val geometry: MotoGeometry) {
         } else null
         if (rodError != null && rodError <= CONTACT_TOLERANCE_M + geometry.rightLeverInradius) {
             held.separatedSince = null
+            held.supportCeiling = null
             return reading(rodError, BrakeContact.LEVER_BODY, demand, trace(rodError))
         }
         val error = minOf(landmarkError, rodError ?: landmarkError)
         if (error <= HARD_SEPARATION_M) {
             val since = held.separatedSince ?: sampleNs.also { held.separatedSince = it }
-            if (sampleNs - since < CONTACT_GRACE_NS) return reading(error, BrakeContact.GRACE, demand, trace(rodError))
+            if (sampleNs - since < CONTACT_GRACE_NS)
+                return reading(error, BrakeContact.GRACE, if (held.supportCeiling == null) demand else 0f, trace(rodError))
         }
         val reason = if (error > HARD_SEPARATION_M) BrakeExit.HARD_SEPARATION else BrakeExit.GRACE_EXPIRED
         return exit(error, trace(rodError, reason))

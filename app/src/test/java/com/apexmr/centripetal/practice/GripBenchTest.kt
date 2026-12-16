@@ -563,6 +563,25 @@ class GripBenchTest {
         }
     }
 
+    @Test fun splitFingerApproachDistinguishesFirstBrakePullFromClosingAFist() {
+        for (closeFist in listOf(false, true)) {
+            val ride = BrakeIntentFixture()
+            repeat(2) { assertEquals(0f, ride.sample(.30f, .16f).brake, 0f) }
+            for (support in listOf(.57f, .65f, .70f)) {
+                val approach = ride.sample(support, .43f)
+                assertEquals(0f, approach.brake, 0f)
+                assertEquals(GripAuthority.LEFT, approach.authority)
+            }
+            val firstPull = if (closeFist) ride.sample(.95f, .84f) else ride.sample(.75f, .56f)
+            assertEquals(if (closeFist) 0f else .2f, firstPull.brake, .0001f)
+            assertEquals(GripAuthority.LEFT, firstPull.authority)
+            if (closeFist) {
+                assertEquals(BrakeExit.FIST_CLOSURE, firstPull.rightBrakeTrace?.exit)
+                repeat(3) { assertEquals(0f, ride.sample(.95f, .84f).brake, 0f) }
+            }
+        }
+    }
+
     @Test fun nearRodPullCannotUseAnExpiredInterruptedOrUnconfirmedTouch() {
         for (case in listOf("expired", "tracking loss", "hand off grip", "rod separation", "never touched")) {
             val ride = BrakeIntentFixture()

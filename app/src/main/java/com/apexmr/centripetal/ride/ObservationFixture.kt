@@ -59,24 +59,7 @@ internal class FaultFixture : ObservationFixture {
 }
 
 internal class CaptureFixture(file: File) : ObservationFixture {
-    private data class Row(val at: Long, val frame: HandFrame)
-    private val frames = file.useLines { lines ->
-        val rows = lines.iterator()
-        val header = rows.next()
-        require(header.startsWith("schema=3 ") && "widthM=0.64 " in header &&
-            "initialPose=MotoPose(roll=0.0, steer=0.0, leftLever=0.0, rightLever=0.0)" in header) {
-            "Expected a schema 3, neutral start, 64 cm capture"
-        }
-        val data = rows.asSequence().filter { it.startsWith("frame ") }.map { line ->
-            val at = field(line, "t")
-            val received = field(line, "received")
-            Row(at, HandFrame(field(line, "source"), received,
-                parseHand(line.substringAfter(" inputL=").substringBefore(" inputR=")),
-                parseHand(line.substringAfter(" inputR=").substringBefore(" throttle="))))
-        }.toList()
-        require(data.isNotEmpty() && data.zipWithNext().all { (a, b) -> b.at > a.at }) { "Unordered capture" }
-        data
-    }
+    private val frames = readHandCapture(file)
     private var index = 0
     private var latest: HandFrame? = null
 
@@ -90,6 +73,30 @@ internal class CaptureFixture(file: File) : ObservationFixture {
         }
         return ObservationProbe(if (index == frames.size) "CAPTURE_ENDED" else "CAPTURE_FRAME",
             control.publish(latest, now, window))
+    }
+}
+
+internal data class RecordedHands(val at: Long, val frame: HandFrame)
+
+internal fun readHandCapture(file: File): List<RecordedHands> = HandCapture.read(file)
+
+private object HandCapture {
+    fun read(file: File) = file.useLines { lines ->
+        val rows = lines.iterator()
+        val header = rows.next()
+        require(header.startsWith("schema=3 ") && "widthM=0.64 " in header &&
+            "initialPose=MotoPose(roll=0.0, steer=0.0, leftLever=0.0, rightLever=0.0)" in header) {
+            "Expected a schema 3, neutral start, 64 cm capture"
+        }
+        val data = rows.asSequence().filter { it.startsWith("frame ") }.map { line ->
+            val at = field(line, "t")
+            val received = field(line, "received")
+            RecordedHands(at, HandFrame(field(line, "source"), received,
+                parseHand(line.substringAfter(" inputL=").substringBefore(" inputR=")),
+                parseHand(line.substringAfter(" inputR=").substringBefore(" throttle="))))
+        }.toList()
+        require(data.isNotEmpty() && data.zipWithNext().all { (a, b) -> b.at > a.at }) { "Unordered capture" }
+        data
     }
 
     private fun field(line: String, label: String) = line.substringAfter(" $label=").substringBefore(' ').toLong()
@@ -110,9 +117,7 @@ internal class CaptureFixture(file: File) : ObservationFixture {
         return Meters(x.toFloat(), y.toFloat(), z.toFloat())
     }
 
-    companion object {
-        private val HAND = Regex("""HandInput\(palm=(.*), palmNormal=(.*), curl=([^,]+), indexCurl=([^,]+), finger=(.*), reachingLever=(true|false), indexDistal=(.*?), indexBends=(.*)\)""")
-        private val POINT = Regex("""Meters\(x=([^,]+), y=([^,]+), z=([^,]+)\)""")
-        private val BENDS = Regex("""IndexBends\(intermediateRad=([^,]+), distalRad=([^,]+)\)""")
-    }
+    private val HAND = Regex("""HandInput\(palm=(.*), palmNormal=(.*), curl=([^,]+), indexCurl=([^,]+), finger=(.*), reachingLever=(true|false), indexDistal=(.*?), indexBends=(.*?)(?:, wrist=.*?, middleKnuckle=.*?)?\)""")
+    private val POINT = Regex("""Meters\(x=([^,]+), y=([^,]+), z=([^,]+)\)""")
+    private val BENDS = Regex("""IndexBends\(intermediateRad=([^,]+), distalRad=([^,]+)\)""")
 }
