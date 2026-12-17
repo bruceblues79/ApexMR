@@ -14,7 +14,7 @@ internal class BrakeRegripZero {
     private var stayedNearGrip = false
 
     fun advance(stamp: Long?, previous: HandState, decision: HandDecision, demand: Float,
-                nearRenderedGrip: Boolean?): Boolean {
+                nearRenderedGrip: Boolean?, directRelease: Boolean = false): Boolean {
         val last = lastSample
         lastSample = stamp
         if (stamp == null || last == null || stamp - last !in 1..GRIP_SAMPLE_MAX_AGE_NS) {
@@ -22,7 +22,12 @@ internal class BrakeRegripZero {
             releasedAt = null
         }
         if (stamp == null) return false
-        if (decision.state == HandState.LEVER) {
+        if (previous == HandState.LEVER && directRelease) {
+            val eligible = pulledBrake && nearRenderedGrip == true
+            pulledBrake = false
+            releasedAt = null
+            return eligible
+        } else if (decision.state == HandState.LEVER) {
             pulledBrake = pulledBrake || (demand > 0f && decision.brakeContact != BrakeContact.GRACE)
             releasedAt = null
         } else if (previous == HandState.LEVER) {

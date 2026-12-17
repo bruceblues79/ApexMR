@@ -24,6 +24,7 @@ internal class RideObserver(
     private val control = ObservedGrip(geometry, requireOpenOnEntry = replay == null,
         captureBrake = liveFreePractice, preferLeftDirection = liveFreePractice, requireGripBeforeBrake = liveFreePractice,
         recenterThrottleOnRelease = liveFreePractice, relativeDirection = liveFreePractice,
+        fistReleaseBrake = liveFreePractice,
         throttleTravel = if (liveFreePractice) ThrottleTravel.FREE_PRACTICE else ThrottleTravel.STANDARD)
     private val rows = ArrayList<String>()
     private val prefix = "observe-${mode.name.lowercase()}-${replay?.name?.lowercase() ?:
