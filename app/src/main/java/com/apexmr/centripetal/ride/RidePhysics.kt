@@ -1,5 +1,7 @@
 package com.apexmr.centripetal.ride
 
+import com.apexmr.centripetal.practice.MotoGeometry
+import com.apexmr.centripetal.practice.MotoPose
 import kotlin.math.*
 
 internal const val RIDE_HZ = 100
@@ -59,6 +61,12 @@ internal data class RiderView(val x: Double, val z: Double, val yaw: Double)
 internal fun RideState.worldInRiderFrame() =
     RiderView(-z*cos(yaw) + x*sin(yaw), z*sin(yaw) + x*cos(yaw), yaw)
 
+internal fun RideState.displayPose(geometry: MotoGeometry) = MotoPose(
+    roll = (-lean).toFloat().coerceIn(-geometry.rollLimit, geometry.rollLimit),
+    steer = (-steer).toFloat().coerceIn(-geometry.steerLimit, geometry.steerLimit),
+    rightLever = input.brake.toFloat() * geometry.leverTravel,
+)
+
 internal class RidePhysics(private val track: RideTrack) {
     fun start() = place(track.spawnS, track.spawnD, 0, 0, -1, RideEvent.NONE)
 
@@ -74,6 +82,9 @@ internal class RidePhysics(private val track: RideTrack) {
 
     fun stepLowSpeed(old: RideState, command: RideCommand?, reset: Boolean): RideState =
         integrate(old, command, reset, LOW_SPEED_LIMIT_MPS, InputReason.LIVE)
+
+    fun stepFreePractice(old: RideState, command: RideCommand?, reset: Boolean): RideState =
+        integrate(old, command, reset, Double.POSITIVE_INFINITY, InputReason.LIVE)
 
     private fun integrate(old: RideState, command: RideCommand?, reset: Boolean,
                           speedLimit: Double, source: InputReason): RideState {
@@ -150,7 +161,7 @@ internal class RidePhysics(private val track: RideTrack) {
         val crashed = event == RideEvent.WALL || event == RideEvent.OUTER_EDGE || event == RideEvent.LOST_GRIP
         val surface = track.surface(location)
         val runoff = surface == Surface.RUNOFF
-        val finished = !crashed && location.s >= track.end
+        val finished = !track.closed && !crashed && location.s >= track.end
         if (!crashed) event = when {
             finished -> RideEvent.EXIT
             runoff && !old.inRunoff -> RideEvent.RUNOFF_ENTER

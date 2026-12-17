@@ -1,4 +1,4 @@
-"""Bake the P2-C slice from the canonical track config (stdlib only)."""
+"""Bake the T1 regression slice and the full circuit from one track config."""
 import argparse
 import hashlib
 import json
@@ -13,6 +13,7 @@ COLORS = {
     "ground": (.24, .29, .27), "road": (.18, .20, .23), "shoulder": (.43, .44, .45),
     "runoff": (.21, .37, .40), "stripe": (.82, .90, .89), "runoff_mark": (.34, .56, .57),
     "barrier": (.63, .34, .14), "board": (.08, .10, .12), "digit": (.96, .94, .78),
+    "gate": (.42, .70, .75),
 }
 DIGITS = ("abcdef", "bc", "abged", "abgcd", "fgbc", "afgcd", "afgecd", "abc", "abcdefg", "abfgcd")
 
@@ -47,7 +48,7 @@ def point(p, d, h=0):
     return z + d * math.cos(a), y + h, -(x - d * math.sin(a))
 
 
-def validate_edges(rows, wall):
+def validate_edges(rows, wall, closed):
     paths = [[point(row[1:5], offset(row)) for row in rows] for offset in (
         lambda row: -row[5], lambda row: 0, lambda row: wall)]
     spans = [(i, j, a, b) for i, path in enumerate(paths) for j, (a, b) in enumerate(zip(path, path[1:]))]
@@ -58,7 +59,8 @@ def validate_edges(rows, wall):
     for n, (path, index, a, b) in enumerate(spans):
         require(math.dist(a, b) > 1e-6, "zero-length edge")
         for other, segment, c, d in spans[n+1:]:
-            if path == other and abs(index-segment) <= 1:
+            if path == other and (abs(index-segment) <= 1 or
+                                  closed and abs(index-segment) == len(rows)-2):
                 continue
             if any(max(a[i], b[i]) < min(c[i], d[i]) or max(c[i], d[i]) < min(a[i], b[i]) for i in (0, 2)):
                 continue
@@ -118,7 +120,7 @@ def board(mesh, p, left, label):
             rect("digit", x0+shift, y0, x1+shift, y1, -.009)
 
 
-def build(config, output):
+def build(config, output, full=False):
     raw = config.read_bytes()
     data = json.loads(raw)
     layout = data["layout"]
@@ -171,27 +173,52 @@ def build(config, output):
                 mark["label"].isascii() and mark["label"].isdigit(), "invalid brake board")
         require(abs(segments[keys[0]][2]-s-int(mark["label"])) < .001 and s not in markers, "incorrect board distance")
         markers[s] = mark["label"]
+    gates = {}
+    if full:
+        timing = data["timing"]
+        require(timing["crossingDirection"] == "forward" and timing["gateSpan"] == "full_lap_eligible_width",
+                "unsupported gate geometry")
+        gates = {"SF": timing["startFinish"], **{g["id"]: g for g in timing["orderedGates"]}}
+        require(list(gates) == ["SF", "G1", "G2", "G3"] and len(timing["orderedGates"]) == 3,
+                "unexpected gate IDs")
+        gates = [(name, gate["segmentId"], number(gate["fraction"]) * segments[gate["segmentId"]][2])
+                 for name, gate in gates.items()]
+        stations = [segments[key][1]+s for _, key, s in gates]
+        require(spawn_s < stations[0] and all(a < b for a, b in zip(stations, stations[1:])) and
+                all(.5 < s < segments[key][2]-.5 for _, key, s in gates), "invalid gate placement")
     mesh, rows = Mesh(), []
-    for index, key in enumerate(keys[:3]):
+    for index, key in enumerate(keys if full else keys[:3]):
         p0, s0, length, k = segments[key]
-        length = T1_EXIT_M if index == 2 else length
+        length = T1_EXIT_M if index == 2 and not full else length
         delta = 2.0 if k == 0 else min(2., 2/abs(k)*math.acos(1-ERROR_M/(1/abs(k)+shoulder+extra)))
         breaks = {0., length}
         if index == 0:
             breaks.update([spawn_s, *markers])
         if index == 1:
             breaks.update([z0, z0+ramp_in, z1-ramp_out, z1, t1_length/2])
+        if full:
+            breaks.update(s for _, segment, s in gates if segment == key)
         steps = sorted(breaks)
         distances = [a+(b-a)*i/n for a, b in zip(steps, steps[1:]) for n in [math.ceil((b-a)/delta)]
                      for i in range(n)] + [length]
         previous = None
         for s in distances:
             p = pose(p0, s, k)
+            if full and key == keys[-1] and s == length:
+                # Weld only after the analytic closure check above succeeds.
+                p = (*origin[:3], origin[3] + 2*math.pi)
             left = shoulder + (extra * max(0., min(1., (s-z0)/ramp_in, (z1-s)/ramp_out)) if index == 1 else 0.)
             if s != 0 or index == 0:
                 rows.append((s+s0, *p, left))
             if index == 0 and s in markers:
                 board(mesh, p, left, markers[s])
+            if full:
+                for name, segment, location in gates:
+                    if segment == key and s == location:
+                        half = .24 if name == "SF" else .12
+                        a, b = pose(p0, s-half, k), pose(p0, s+half, k)
+                        mesh.strip("stripe" if name == "SF" else "gate",
+                                   a, b, -left, shoulder, -left, shoulder, .016)
             if previous:
                 q, old_left = previous
                 mesh.strip("road", q, p, -road, road, -road, road)
@@ -215,21 +242,30 @@ def build(config, output):
     a, b, c, d = min(zs)-pad, max(zs)+pad, -max(xs)-pad, -min(xs)+pad
     y = origin[1] - .035
     mesh.quad("ground", (a, y, d), (b, y, d), (b, y, c), (a, y, c))
-    validate_edges(rows, wall_offset)
+    validate_edges(rows, wall_offset, full)
     output.mkdir(parents=True, exist_ok=True)
-    mesh.write(output / "rejoin-p2c.glb")
+    stem = "rejoin-loop" if full else "rejoin-p2c"
+    mesh.write(output / f"{stem}.glb")
     meta = (road, shoulder, wall_offset, spawn_s, spawn_d, segments[keys[1]][1], segments[keys[2]][1])
     format_row = lambda row: "\t".join(f"{value:.10f}" for value in row)
-    (output / "rejoin-p2c.tsv").write_text(f"P2C/{VERSION}\n" + format_row(meta) + "\n" +
-                                         "\n".join(map(format_row, rows)) + "\n")
-    files = ("rejoin-p2c.glb", "rejoin-p2c.tsv")
+    metadata = ""
+    if full:
+        metadata = ("\t".join(f"{key}:{segments[key][1]:.10f}" for key in keys) + "\n" +
+                    "\t".join(f"{name}:{segments[key][1]+s:.10f}" for name, key, s in gates) + "\n")
+    header = "LOOP/1" if full else f"P2C/{VERSION}"
+    (output / f"{stem}.tsv").write_text(f"{header}\n" + format_row(meta) + "\n" + metadata +
+                                        "\n".join(map(format_row, rows)) + "\n")
+    files = (f"{stem}.glb", f"{stem}.tsv")
     manifest = dict(generatorVersion=VERSION, sourceSha256=hashlib.sha256(raw).hexdigest(),
                     loopLengthM=station, loopClosureM=math.dist(current[:3], origin[:3]),
                     sliceLengthM=rows[-1][0], t1EntryM=meta[-2], t1ExitM=meta[-1],
                     stationCount=len(rows), boardDistancesToT1M=list(map(int, markers.values())),
                     maxChordErrorM=ERROR_M, triangles=sum(len(v)//3 for v in mesh.triangles.values()),
                     sha256={f: hashlib.sha256((output / f).read_bytes()).hexdigest() for f in files})
-    (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    if full:
+        manifest.update(closed=True, segmentStartM={key: segments[key][1] for key in keys},
+                        gateStationM={name: segments[key][1]+s for name, key, s in gates})
+    (output / ("loop-manifest.json" if full else "manifest.json")).write_text(json.dumps(manifest, indent=2) + "\n")
 
 
 if __name__ == "__main__":
@@ -238,3 +274,4 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     build(args.config, args.output)
+    build(args.config, args.output, full=True)

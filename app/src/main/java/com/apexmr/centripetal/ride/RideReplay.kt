@@ -1,17 +1,25 @@
 package com.apexmr.centripetal.ride
 
-internal enum class RideReplay(val title: String, val duration: Long) {
+import kotlin.math.atan2
+import kotlin.math.sin
+import kotlin.math.cos
+
+internal enum class RideReplay(val title: String, val duration: Long, val fullLoop: Boolean = false) {
     NORMAL("Normal T1", 2900),
     LATE("Late brake", 3000),
     WALL("Barrier", 850),
-    FALL("Fall & restart", 2200);
+    FALL("Fall & restart", 2200),
+    FULL_LOOP("Full circuit", 16600, true),
+    G3_CUT("G3 shortcut", 12000, true);
 
-    fun input(tick: Long): RideCommand {
+    fun input(tick: Long, track: RideTrack? = null, state: RideState? = null): RideCommand {
+        if (fullLoop) return circuitInput(tick, checkNotNull(track), checkNotNull(state))
         val controls = when (this) {
             NORMAL -> normal
             LATE -> late
             WALL -> wall
             FALL -> fall
+            else -> error("Expected T1 replay")
         }
         if (this == FALL && tick in 1650..1699)
             return RideCommand(1649, 0, throttle = 1.0, brake = .3, lean = .7)
@@ -25,6 +33,19 @@ internal enum class RideReplay(val title: String, val duration: Long) {
     }
 
     fun reset(tick: Long) = this == FALL && tick == 1650L
+
+    private fun circuitInput(tick: Long, track: RideTrack, state: RideState): RideCommand {
+        val s = state.location.s
+        val ahead = track.at(s + 4)
+        val shortcut = this == G3_CUT && s > track.gates.getValue("G3") + 1.0
+        val finish = track.at(track.gates.getValue("SF"))
+        val target = if (shortcut) atan2(finish.z - state.z, finish.x - state.x) else ahead.yaw
+        val delta = target - state.yaw
+        val heading = atan2(sin(delta), cos(delta))
+        val steer = (heading * .48 - if (shortcut) 0.0 else state.location.lateral * .030)
+            .coerceIn(-.40, .40)
+        return RideCommand(tick, state.epoch, throttle = if (tick == 1L) 0.0 else 1.0, steer = steer)
+    }
 
     private data class Keys(val tick: Long, val throttle: Double = 0.0, val brake: Double = 0.0,
                             val steer: Double = 0.0, val lean: Double = 0.0)

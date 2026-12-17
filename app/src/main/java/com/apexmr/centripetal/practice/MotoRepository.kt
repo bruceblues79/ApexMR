@@ -96,10 +96,12 @@ internal class MotoViewModel(private val repository: MotoRepository, private val
     }
 
     fun startLowSpeed() = startRide(null, ObservationMode.LIVE)
+    fun startFreePractice() = startRide(null, ObservationMode.LIVE, fullLoop = true)
 
     fun requestRideReset() { ride?.requestReset() }
 
-    fun startRide(replay: RideReplay?, observation: ObservationMode? = null): String? {
+    fun startRide(replay: RideReplay?, observation: ObservationMode? = null,
+                  fullLoop: Boolean = replay?.fullLoop == true): String? {
         val host = content ?: return "Practice scene unavailable"
         val rig = mounted?.rig ?: return "Motorcycle unavailable"
         if (replay == null && rig.geometry.gripWidth != BASE_GRIP_WIDTH) return "Select the 64 cm rig first"
@@ -107,7 +109,7 @@ internal class MotoViewModel(private val repository: MotoRepository, private val
         return try {
             rig.recording.stop()
             rig.requestRecordingToggle.set(false)
-            ride = rideRepository.mount(host, rig, replay, ridePresentation, observation)
+            ride = rideRepository.mount(host, rig, replay, ridePresentation, observation, fullLoop)
             rig.requestMode.set(BenchMode.RIG_REPLAY)
             controls?.transform()?.position = Vector3(.87f, 1.48f, -1.50f)
             null
@@ -334,6 +336,7 @@ internal class MotoRepository(filesDir: File) {
         }
     }
 }
+
 
 internal fun MotoRig.markRightBrake(docked: Boolean) {
     val color = PartColor.RIGHT_BRAKE

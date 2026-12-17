@@ -260,9 +260,13 @@ class MotoPoseSystem : System() {
             " target=${frame.pose} applied=${rig.session.applied} gripL=$actualLeft gripR=$actualRight writeErrorM=$error" +
             " leverL=$actualLeverLeft leverR=$actualLeverRight" +
             " residualL=${out.leftDisplayError} residualR=${out.rightDisplayError}" +
-            " inputL=${frame.input?.left} inputR=${frame.input?.right}" +
+            " inputL=${frame.input?.left.recordedHand()} inputR=${frame.input?.right.recordedHand()}" +
             " throttle=${out.throttle} brake=${out.brake} pulse=${out.leftTrigger} resetZero=${out.awaitingZero}" +
             " twist=${out.twist} solveNs=${frame.elapsedNs}"
         if (frame.label == "live") rig.recording.append(line) else Log.i(BENCH_LOG, line)
     }
 }
+
+private fun HandInput?.recordedHand(): String = if (this == null) "null" else
+    "HandInput(palm=$palm, palmNormal=$palmNormal, curl=$curl, indexCurl=$indexCurl, finger=$finger, " +
+        "reachingLever=$reachingLever, indexDistal=$indexDistal, indexBends=$indexBends, leastFingerCurl=$leastFingerCurl)"
