@@ -5,6 +5,7 @@ import com.apexmr.centripetal.practice.HandInput
 import com.apexmr.centripetal.practice.HandFrame
 import com.apexmr.centripetal.practice.MotoGeometry
 import com.apexmr.centripetal.practice.MotoPose
+import com.apexmr.centripetal.practice.ThrottleTravel
 import java.io.File
 
 internal class RideObserver(
@@ -22,7 +23,8 @@ internal class RideObserver(
     private val liveFreePractice = fullLoop && replay == null
     private val control = ObservedGrip(geometry, requireOpenOnEntry = replay == null,
         captureBrake = liveFreePractice, preferLeftDirection = liveFreePractice, requireGripBeforeBrake = liveFreePractice,
-        recenterThrottleOnRelease = liveFreePractice)
+        recenterThrottleOnRelease = liveFreePractice,
+        throttleTravel = if (liveFreePractice) ThrottleTravel.FREE_PRACTICE else ThrottleTravel.STANDARD)
     private val rows = ArrayList<String>()
     private val prefix = "observe-${mode.name.lowercase()}-${replay?.name?.lowercase() ?:
         if (fullLoop) "free-practice" else "low-speed"}-"
@@ -131,7 +133,8 @@ internal class RideObserver(
             left?.wrist?.x, left?.wrist?.y, left?.wrist?.z, left?.middleKnuckle?.x, left?.middleKnuckle?.y,
             left?.middleKnuckle?.z, b?.supportCurl, b?.splitReach,
             solved?.x, solved?.y, solved?.z, displayed?.x, displayed?.y, displayed?.z,
-            grip?.singleFitGapM).joinToString(",") { it?.toString() ?: "" }
+            grip?.singleFitGapM, left?.leastFingerCurl, handFrame?.right?.leastFingerCurl,
+            out?.leftRenderedGripGap, out?.rightRenderedGripGap).joinToString(",") { it?.toString() ?: "" }
     }
 
     private companion object {
@@ -143,7 +146,8 @@ internal class RideObserver(
             "throttle_zero_event,throttle_zero_rad,brake_approach_rod_gap_m,brake_touch_age_ns,brake_captured_by_pull," +
             "left_wrist_x_m,left_wrist_y_m,left_wrist_z_m,left_middle_knuckle_x_m,left_middle_knuckle_y_m,left_middle_knuckle_z_m," +
             "brake_support_curl,brake_split_reach,left_solved_grip_x_m,left_solved_grip_y_m,left_solved_grip_z_m," +
-            "left_rendered_grip_x_m,left_rendered_grip_y_m,left_rendered_grip_z_m,left_single_fit_gap_m"
+            "left_rendered_grip_x_m,left_rendered_grip_y_m,left_rendered_grip_z_m,left_single_fit_gap_m," +
+            "left_least_finger_curl,right_least_finger_curl,left_rendered_grip_gap_m,right_rendered_grip_gap_m"
         const val HEAD_TRACE_MAX_AGE_NS = 80_000_000L
         const val STEERING_HEADER = "head_state,head_received_ns,head_age_ns,head_yaw_rad,head_x_m,head_y_m," +
             "head_z_m,head_qx,head_qy,head_qz,head_qw,left_palm_x_m,left_palm_y_m,left_palm_z_m," +

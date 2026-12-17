@@ -124,11 +124,13 @@ class HandTrackingSystem : System() {
             curl(joint(Index.RING_PROXIMAL), joint(Index.RING_INTERMEDIATE), joint(Index.RING_DISTAL), joint(Index.RING_TIP)),
             curl(little, joint(Index.LITTLE_INTERMEDIATE), joint(Index.LITTLE_DISTAL), joint(Index.LITTLE_TIP)),
         )
-        if (other.any { it == null }) return null
-        val grasp = other.filterNotNull().average().toFloat()
+        val support = other.filterNotNull()
+        if (support.size != other.size) return null
+        val grasp = support.average().toFloat()
         return HandInput(palm, plane * (1f / magnitude), (grasp * 3f + index) / 4f, index,
             indexTip, reachingLever = index < 0.52f && grasp - index > 0.12f,
-            indexDistal = indexDistal, indexBends = indexBends, wrist = wrist, middleKnuckle = middle)
+            indexDistal = indexDistal, indexBends = indexBends, wrist = wrist, middleKnuckle = middle,
+            leastFingerCurl = minOf(index, support.min()))
     }
 
     private fun curl(a: Meters, b: Meters, c: Meters, d: Meters): Float? = bends(a, b, c, d)?.curl

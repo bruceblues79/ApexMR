@@ -72,7 +72,8 @@ class FreePracticeCaptureTest {
         speed: Double,
     ) {
         private val grip = ObservedGrip(geometry, captureBrake = true, preferLeftDirection = true,
-            requireGripBeforeBrake = true, recenterThrottleOnRelease = true)
+            requireGripBeforeBrake = true, recenterThrottleOnRelease = true,
+            throttleTravel = ThrottleTravel.FREE_PRACTICE)
         var state = physics.start().copy(speed = speed)
             private set
         private var previousSample: ControlSample? = null
@@ -127,10 +128,10 @@ class FreePracticeCaptureTest {
         fun step(curl: Float, position: Meters, display: MotoPose?): BenchOutput {
             val grip = GripControl(geometry, pose, preferLeftDirection = true)
             val held = HandInput(geometry.position(Node.LEFT_GRIP, pose), Meters(y = 1f), .85f, .85f, null)
-            fun sample(t: Long, left: HandInput) = grip.advance(HandFrame(t, t, left, null), t,
+            assertEquals(GripAuthority.LEFT, grip.advance(HandFrame(1L, 1L, held, null), 1L).authority)
+            val t = 10_626_563L
+            return grip.advance(HandFrame(t, t, held.copy(palm = position, curl = curl), null), t,
                 displayedBrakePose = display)
-            assertEquals(GripAuthority.LEFT, sample(1L, held).authority)
-            return sample(10_626_563L, held.copy(palm = position, curl = curl))
         }
         assertEquals(HandReason.OFF_TRACK, step(.85f, hand, null).left.reason)
         assertEquals(GripAuthority.LEFT, step(.85f, hand, rendered).authority)

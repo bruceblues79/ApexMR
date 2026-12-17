@@ -10,6 +10,7 @@ import com.apexmr.centripetal.practice.HandReason
 import com.apexmr.centripetal.practice.HandState
 import com.apexmr.centripetal.practice.MotoGeometry
 import com.apexmr.centripetal.practice.MotoPose
+import com.apexmr.centripetal.practice.ThrottleTravel
 import com.apexmr.centripetal.practice.ThrottleZeroEvent
 
 internal enum class ObservationMode { LIVE, CAPTURE, FAULTS }
@@ -38,9 +39,10 @@ internal class ObservedGrip(
     geometry: MotoGeometry, private val requireOpenOnEntry: Boolean = false, captureBrake: Boolean = false,
     preferLeftDirection: Boolean = false, requireGripBeforeBrake: Boolean = false,
     private val recenterThrottleOnRelease: Boolean = false,
+    throttleTravel: ThrottleTravel = ThrottleTravel.STANDARD,
 ) {
     private val grip = GripControl(geometry, captureBrake = captureBrake, preferLeftDirection = preferLeftDirection,
-        requireGripBeforeBrake = requireGripBeforeBrake)
+        requireGripBeforeBrake = requireGripBeforeBrake, throttleTravel = throttleTravel)
     private var previousWindow: ObservationWindow? = null
     private var lastFrame: HandFrame? = null
     private var lastFresh = false

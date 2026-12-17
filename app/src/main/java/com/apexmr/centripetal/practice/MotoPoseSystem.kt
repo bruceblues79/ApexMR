@@ -269,4 +269,4 @@ class MotoPoseSystem : System() {
 
 private fun HandInput?.recordedHand(): String = if (this == null) "null" else
     "HandInput(palm=$palm, palmNormal=$palmNormal, curl=$curl, indexCurl=$indexCurl, finger=$finger, " +
-        "reachingLever=$reachingLever, indexDistal=$indexDistal, indexBends=$indexBends)"
+        "reachingLever=$reachingLever, indexDistal=$indexDistal, indexBends=$indexBends, leastFingerCurl=$leastFingerCurl)"

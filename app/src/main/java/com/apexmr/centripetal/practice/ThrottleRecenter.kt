@@ -5,7 +5,39 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 
-internal enum class ThrottleZeroEvent { INITIAL, OPEN_CONFIRMED, SETTLING, RECENTERED }
+internal enum class ThrottleZeroEvent { INITIAL, OPEN_CONFIRMED, SETTLING, RECENTERED, BRAKE_REGRIP }
+
+internal class BrakeRegripZero {
+    private var lastSample: Long? = null
+    private var pulledBrake = false
+    private var releasedAt: Long? = null
+    private var stayedNearGrip = false
+
+    fun advance(stamp: Long?, previous: HandState, decision: HandDecision, demand: Float,
+                nearRenderedGrip: Boolean?): Boolean {
+        val last = lastSample
+        lastSample = stamp
+        if (stamp == null || last == null || stamp - last !in 1..GRIP_SAMPLE_MAX_AGE_NS) {
+            pulledBrake = false
+            releasedAt = null
+        }
+        if (stamp == null) return false
+        if (decision.state == HandState.LEVER) {
+            pulledBrake = pulledBrake || (demand > 0f && decision.brakeContact != BrakeContact.GRACE)
+            releasedAt = null
+        } else if (previous == HandState.LEVER) {
+            releasedAt = stamp.takeIf { pulledBrake && decision.reason == HandReason.LEVER_OFF_TRACK }
+            stayedNearGrip = nearRenderedGrip == true
+            pulledBrake = false
+        } else {
+            stayedNearGrip = stayedNearGrip && nearRenderedGrip == true
+        }
+        val deadline = if (stayedNearGrip) 320_000_000L else 150_000_000L
+        val regrip = releasedAt?.let { stamp - it <= deadline } == true
+        if (!regrip || decision.state == HandState.GRIP) releasedAt = null
+        return regrip && decision.reason == HandReason.ACQUIRED
+    }
+}
 
 internal class ThrottleRecenter {
     private var lastReceived: Long? = null

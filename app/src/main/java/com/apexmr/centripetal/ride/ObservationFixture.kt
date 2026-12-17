@@ -108,7 +108,7 @@ private object HandCapture {
             values[3].toFloat(), values[4].toFloat(), point(values[5]), values[6].toBooleanStrict(),
             point(values[7]), BENDS.matchEntire(values[8])?.let {
                 IndexBends(it.groupValues[1].toFloat(), it.groupValues[2].toFloat())
-            })
+            }, leastFingerCurl = values[9].toFloatOrNull())
     }
 
     private fun point(text: String): Meters? {
@@ -117,7 +117,7 @@ private object HandCapture {
         return Meters(x.toFloat(), y.toFloat(), z.toFloat())
     }
 
-    private val HAND = Regex("""HandInput\(palm=(.*), palmNormal=(.*), curl=([^,]+), indexCurl=([^,]+), finger=(.*), reachingLever=(true|false), indexDistal=(.*?), indexBends=(.*?)(?:, wrist=.*?, middleKnuckle=.*?)?\)""")
+    private val HAND = Regex("""HandInput\(palm=(.*), palmNormal=(.*), curl=([^,]+), indexCurl=([^,]+), finger=(.*), reachingLever=(true|false), indexDistal=(.*?), indexBends=(.*?)(?:, wrist=.*?, middleKnuckle=.*?)?(?:, leastFingerCurl=([^,]+))?\)""")
     private val POINT = Regex("""Meters\(x=([^,]+), y=([^,]+), z=([^,]+)\)""")
     private val BENDS = Regex("""IndexBends\(intermediateRad=([^,]+), distalRad=([^,]+)\)""")
 }

@@ -9,10 +9,10 @@ internal const val NARROW_GRIP_WIDTH = 0.54f
 internal const val GRIP_SAMPLE_MAX_AGE_NS = 80_000_000L
 private const val DISPLAY_GRIP_LIMIT_M = 0.075f
 private const val GRIP_FIT_LIMIT_M = 0.065f
+private const val GRIP_ENTRY_LIMIT_M = 0.048f
+private const val FIST_FINGER_CURL_MIN = 0.80f
 private const val DISPLAY_GRIP_GRACE_NS = 100_000_000L
 private const val THROTTLE_ZERO = 0.07f
-private const val THROTTLE_KNEE = 0.15f
-private const val THROTTLE_FULL = 0.46f
 private const val LEVER_CONTACT_LIMIT_M = 0.045f
 private const val BRAKE_DOCK_PALM_LIMIT_M = 0.065f
 private const val BRAKE_BODY_DOCK_GAP_M = 0.015f
@@ -24,10 +24,14 @@ private const val BRAKE_REACH_SUPPORT_SEATED = 0.60f
 private const val BRAKE_REACH_SUPPORT_HELD = 0.90f
 private const val BRAKE_REACH_SUPPORT_CLOSURE = 0.12f
 
-internal fun throttleForTwist(twist: Float): Float {
-    val kneeOutput = (THROTTLE_KNEE - THROTTLE_ZERO) / 0.58f
-    return if (twist <= THROTTLE_KNEE) ((twist - THROTTLE_ZERO) / 0.58f).coerceAtLeast(0f)
-    else (kneeOutput + (1f - kneeOutput) * (twist - THROTTLE_KNEE) / (THROTTLE_FULL - THROTTLE_KNEE))
+internal enum class ThrottleTravel(val knee: Float, val fullTwist: Float) {
+    STANDARD(0.15f, 0.46f), FREE_PRACTICE(0.12f, 0.32f),
+}
+
+internal fun throttleForTwist(twist: Float, travel: ThrottleTravel = ThrottleTravel.STANDARD): Float {
+    val kneeOutput = (travel.knee - THROTTLE_ZERO) / 0.58f
+    return if (twist <= travel.knee) ((twist - THROTTLE_ZERO) / 0.58f).coerceAtLeast(0f)
+    else (kneeOutput + (1f - kneeOutput) * (twist - travel.knee) / (travel.fullTwist - travel.knee))
         .coerceAtMost(1f)
 }
 
@@ -42,6 +46,7 @@ internal data class HandInput(
     val indexBends: IndexBends? = null,
     val wrist: Meters? = null,
     val middleKnuckle: Meters? = null,
+    val leastFingerCurl: Float? = null,
 ) {
     val supportingFingersCurl get() = (4f * curl - indexCurl) / 3f
 }
@@ -97,12 +102,15 @@ internal data class BenchOutput(
     val throttleZeroEvent: ThrottleZeroEvent? = null,
     val throttleZeroRad: Float? = null,
     val leftGripTrace: GripRetentionTrace? = null,
+    val leftRenderedGripGap: Float? = null,
+    val rightRenderedGripGap: Float? = null,
 )
 
 internal class GripControl(
     private val geometry: MotoGeometry, initial: MotoPose = MotoPose(), private val captureBrake: Boolean = false,
     private val preferLeftDirection: Boolean = false,
     private val requireGripBeforeBrake: Boolean = false,
+    private val throttleTravel: ThrottleTravel = ThrottleTravel.STANDARD,
 ) {
     private val solver = GripSolver(geometry)
     private val rightBrake = RightBrake(geometry)
@@ -113,6 +121,7 @@ internal class GripControl(
     private var armed = false
     private var previousTwist: Float? = null
     private val throttleRecenter = ThrottleRecenter()
+    private val brakeRegripZero = BrakeRegripZero()
     private val previousPalms = arrayOfNulls<Meters>(HandSide.entries.size)
     private val handoffOffsets = arrayOfNulls<Meters>(HandSide.entries.size)
     private val displayExceededSince = arrayOfNulls<Long>(HandSide.entries.size)
@@ -125,7 +134,7 @@ internal class GripControl(
                 displayedBrakePose: MotoPose? = null): BenchOutput {
         rightBrakeTrace = null
         brakeAcquiredByPull = false
-        val reacquisitionPose = parkedPose?.takeIf { output.authority == GripAuthority.NONE }
+        val reacquisitionPose = (displayedBrakePose ?: parkedPose)?.takeIf { output.authority == GripAuthority.NONE }
         val previous = reacquisitionPose ?: output.pose
         val fresh = input?.takeIf { nowNs - it.receivedNs in 0..GRIP_SAMPLE_MAX_AGE_NS }
         val dt = lastTime?.let { ((nowNs - it) / 1e9f).coerceIn(0.008f, 0.032f) } ?: 0.016f
@@ -231,17 +240,24 @@ internal class GripControl(
 
         val phase = if (right.state != HandState.GRIP || rightHand == null) null
             else wristPhase(rightHand, if (leftLeads) previous else target)
-        val zeroEvent = throttleRecenter.advance(fresh, phase, right.state == HandState.FREE,
+        val rightRenderedGap = renderedGripGap(HandSide.RIGHT, rightHand, displayedBrakePose)
+        val brakeRegrip = brakeRegripZero.advance(
+            fresh?.receivedNs?.takeIf {
+                allowThrottleRecenter && !requireThrottleRecenter && rightHand?.finger != null
+            }, output.right.state, right, brakeReading?.demand ?: 0f, rightRenderedGap?.let { it <= GRIP_ENTRY_LIMIT_M },
+        ) && phase != null
+        val releaseZero = throttleRecenter.advance(fresh, phase, right.state == HandState.FREE,
             (allowThrottleRecenter || requireThrottleRecenter) && right.state != HandState.LEVER)
+        val zeroEvent = if (brakeRegrip) ThrottleZeroEvent.BRAKE_REGRIP else releaseZero
         val waitingForZero = (requireThrottleRecenter && zeroEvent != ThrottleZeroEvent.RECENTERED) ||
             zeroEvent == ThrottleZeroEvent.SETTLING || zeroEvent == ThrottleZeroEvent.OPEN_CONFIRMED
         if (phase == null || waitingForZero) armed = false
         val initial = phase != null && zero == null && !waitingForZero && zeroEvent == null
-        if (initial || zeroEvent == ThrottleZeroEvent.RECENTERED) zero = phase
+        if (initial || zeroEvent == ThrottleZeroEvent.RECENTERED || brakeRegrip) zero = phase
         val twist = phase?.let { p -> zero?.let { wrap(p - it) } }
         if (!waitingForZero && twist != null && canArm(twist)) armed = true
         previousTwist = twist.takeUnless { waitingForZero }
-        val throttle = if (armed && twist != null) throttleForTwist(twist) else 0f
+        val throttle = if (armed && twist != null) throttleForTwist(twist, throttleTravel) else 0f
         val leftTravel = travel(HandSide.LEFT, fresh?.left, left, output.left, target)
         val rightTravel = brakeReading?.demand ?: 0f
         val leftLatch = latches.getValue(HandSide.LEFT)
@@ -265,9 +281,14 @@ internal class GripControl(
         output = BenchOutput(nowNs, input?.sourceTime, pose, left, right, throttle, rightTravel,
             trigger, response, !armed, twist, residuals[0], residuals[1], brakeTrace,
             GripAuthority.entries[actualDirectionMask], reacquisitionPose,
-            if (initial) ThrottleZeroEvent.INITIAL else zeroEvent, zero, gripTrace)
+            if (initial) ThrottleZeroEvent.INITIAL else zeroEvent, zero, gripTrace,
+            renderedGripGap(HandSide.LEFT, fresh?.left, displayedBrakePose),
+            rightRenderedGap)
         return output
     }
+
+    private fun renderedGripGap(side: HandSide, hand: HandInput?, display: MotoPose?): Float? =
+        if (hand != null && display != null) solver.residual(GripSample(side, hand.palm), display) else null
 
     private val HandSide.gripBit get() = if (this == HandSide.LEFT) 1 else 2
 
@@ -307,12 +328,13 @@ internal class GripControl(
         val dockError = fingerContact?.let { (it - released).length() }
         val maintaining = old.state == HandState.GRIP
         val sample = GripSample(side, hand.palm)
-        val visibleError = solver.residual(sample, pose)
+        val visibleError = solver.residual(sample, display ?: pose)
         val gatedBrake = side == HandSide.RIGHT && requireGripBeforeBrake
         val curl = if (gatedBrake) hand.supportingFingersCurl else hand.curl
-        val gripReady = !maintaining && curl >= 0.60f && visibleError <= 0.048f
+        val fist = hand.leastFingerCurl?.let { it >= FIST_FINGER_CURL_MIN } ?: (curl >= 0.60f)
+        val gripReady = !maintaining && fist && visibleError <= GRIP_ENTRY_LIMIT_M
         fun gripDecision(): HandDecision {
-            if (curl < if (maintaining) 0.45f else 0.60f)
+            if ((maintaining && curl < 0.45f) || (!maintaining && !fist))
                 return HandDecision(HandState.FREE, HandReason.OPEN)
             if (!maintaining)
                 return if (gripReady) HandDecision(HandState.GRIP, HandReason.ACQUIRED, visibleError)

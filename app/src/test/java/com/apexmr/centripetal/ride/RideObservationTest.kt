@@ -10,6 +10,7 @@ import com.apexmr.centripetal.practice.HandSide
 import com.apexmr.centripetal.practice.Meters
 import com.apexmr.centripetal.practice.MotoGeometry
 import com.apexmr.centripetal.practice.MotoPose
+import com.apexmr.centripetal.practice.ThrottleTravel
 import com.apexmr.centripetal.practice.ThrottleZeroEvent
 import org.junit.Assert.*
 import org.junit.Test
@@ -235,10 +236,32 @@ class RideObservationTest {
         }
     }
 
-    private class ParkedFixture(recenterThrottle: Boolean = false) {
+    @Test fun freePracticeShortensFullTravelWithoutChangingZeroOrFineControl() {
+        val standard = ParkedFixture(recenterThrottle = true)
+        val shorter = ParkedFixture(recenterThrottle = true, throttleTravel = ThrottleTravel.FREE_PRACTICE)
+        val pose = MotoPose()
+        val wristAtGrip = .60f
+        fun demand(fixture: ParkedFixture, offset: Float) =
+            fixture.qualify(fixture.publish(pose, twist = wristAtGrip + offset)).throttle
+        for (fixture in listOf(standard, shorter)) {
+            repeat(4) { fixture.publish(pose, curl = .15f) }
+            repeat(4) { assertEquals(0.0, demand(fixture, 0f), 0.0) }
+        }
+        assertEquals(demand(standard, .11f), demand(shorter, .11f), .00001)
+        assertTrue(demand(shorter, .175f) in .33.. .35)
+        assertTrue(demand(shorter, .30f) in .9.. .92)
+        assertTrue(demand(standard, .40f) < .9)
+        assertEquals(1.0, demand(shorter, .32f), .00001)
+        assertEquals(1.0, demand(shorter, .60f), .00001)
+        assertEquals(0.0, demand(shorter, 0f), 0.0)
+    }
+
+    private class ParkedFixture(
+        recenterThrottle: Boolean = false, throttleTravel: ThrottleTravel = ThrottleTravel.STANDARD,
+    ) {
         private val geometry = MotoGeometry(BASE_GRIP_WIDTH)
         private val control = ObservedGrip(geometry, preferLeftDirection = true,
-            recenterThrottleOnRelease = recenterThrottle)
+            recenterThrottleOnRelease = recenterThrottle, throttleTravel = throttleTravel)
         private var window = ObservationWindow(1, 0, 0, true)
         private var now = 0L
 
