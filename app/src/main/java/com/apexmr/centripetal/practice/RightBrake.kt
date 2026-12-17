@@ -73,13 +73,15 @@ internal class RightBrake(private val geometry: MotoGeometry) {
         val angle = geometry.leverAngle(HandSide.RIGHT, point, pose).coerceIn(0f, geometry.leverTravel)
         val landmarkError = (point - geometry.leverContact(HandSide.RIGHT, pose, angle)).length()
         val landmarkContact = landmarkError <= CONTACT_TOLERANCE_M
-        val beforeFirstPull = held.curve == BrakeCurve.FIST_RELEASE && !held.hasAppliedBrake
-        val releasedRodError = if (beforeFirstPull && !landmarkContact && distal != null)
-            geometry.rightLeverSpan(pose).distanceTo(Segment(distal, tip))
+        val finger = distal?.let { Segment(it, tip) }
+        val fistRelease = held.curve == BrakeCurve.FIST_RELEASE
+        val displayedRodError = if (fistRelease && !landmarkContact && finger != null)
+            geometry.rightLeverSpan(pose).distanceTo(finger)
         else null
-        val releasedRodContact = releasedRodError != null &&
-            releasedRodError <= geometry.rightLeverInradius + BRAKE_BODY_DOCK_GAP_M
-        if (beforeFirstPull && (landmarkContact || releasedRodContact))
+        val displayedRodContact = displayedRodError != null &&
+            displayedRodError <= geometry.rightLeverInradius + BRAKE_BODY_DOCK_GAP_M
+        val beforeFirstPull = fistRelease && !held.hasAppliedBrake
+        if (beforeFirstPull && (landmarkContact || displayedRodContact))
             held.neutral = minOf(held.neutral, hand.indexCurl)
         val demand = held.curve.demand(held.neutral, hand.indexCurl)
         fun applied(value: Float): Float {
@@ -95,12 +97,11 @@ internal class RightBrake(private val geometry: MotoGeometry) {
             if (demand > 0f) held.supportCeiling = null
             return reading(landmarkError, BrakeContact.LANDMARK, applied(demand), trace())
         }
-        if (releasedRodContact) {
+        if (displayedRodContact) {
             held.separatedSince = null
-            return reading(checkNotNull(releasedRodError), BrakeContact.LEVER_BODY, applied(demand), trace(releasedRodError))
+            return reading(checkNotNull(displayedRodError), BrakeContact.LEVER_BODY, applied(demand), trace(displayedRodError))
         }
-        val rodError = if (demand > 0f && distal != null) {
-            val finger = Segment(distal, tip)
+        val rodError = if (demand > 0f && finger != null) {
             val rendered = geometry.rightLeverSpan(pose.copy(rightLever = demand * geometry.leverTravel))
             val atFingerAngle = geometry.rightLeverSpan(pose.copy(rightLever = angle))
             minOf(rendered.distanceTo(finger), atFingerAngle.distanceTo(finger))
@@ -115,10 +116,10 @@ internal class RightBrake(private val geometry: MotoGeometry) {
             val since = held.separatedSince ?: sampleNs.also { held.separatedSince = it }
             if (sampleNs - since < CONTACT_GRACE_NS)
                 return reading(error, BrakeContact.GRACE,
-                    applied(if (held.supportCeiling == null) demand else 0f), trace(rodError ?: releasedRodError))
+                    applied(if (held.supportCeiling == null) demand else 0f), trace(rodError ?: displayedRodError))
         }
         val reason = if (error > HARD_SEPARATION_M) BrakeExit.HARD_SEPARATION else BrakeExit.GRACE_EXPIRED
-        return exit(error, trace(rodError ?: releasedRodError, reason))
+        return exit(error, trace(rodError ?: displayedRodError, reason))
     }
 
     private fun reading(error: Float, contact: BrakeContact, demand: Float, trace: BrakeTrace?) = Reading(

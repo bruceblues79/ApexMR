@@ -1,6 +1,5 @@
 package com.apexmr.centripetal.practice
 
-import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 
@@ -14,7 +13,6 @@ private const val FIST_FINGER_CURL_MIN = 0.80f
 private const val BRAKE_RELEASE_FIST_CURL = 0.86f
 private const val BRAKE_ENTRY_CURL_LIMIT = 0.74f
 private const val DISPLAY_GRIP_GRACE_NS = 100_000_000L
-private const val THROTTLE_ZERO = 0.07f
 private const val LEVER_CONTACT_LIMIT_M = 0.045f
 private const val BRAKE_DOCK_PALM_LIMIT_M = 0.065f
 internal const val BRAKE_BODY_DOCK_GAP_M = 0.015f
@@ -125,11 +123,7 @@ internal class GripControl(
     private var output = BenchOutput(pose = initial)
     private var lastTime: Long? = null
     private val latches = HandSide.entries.associateWith { Latch() }
-    private var zero: Float? = null
-    private var armed = false
-    private var previousTwist: Float? = null
-    private val throttleRecenter = ThrottleRecenter()
-    private val brakeRegripZero = BrakeRegripZero()
+    private val wristThrottle = WristThrottle(throttleTravel, fistReleaseBrake)
     private val previousPalms = arrayOfNulls<Meters>(HandSide.entries.size)
     private val handoffOffsets = arrayOfNulls<Meters>(HandSide.entries.size)
     private val displayExceededSince = arrayOfNulls<Long>(HandSide.entries.size)
@@ -266,24 +260,11 @@ internal class GripControl(
         val phase = if (right.state != HandState.GRIP || rightHand == null) null
             else wristPhase(rightHand, if (leftLeads) previous else target)
         val rightRenderedGap = renderedGripGap(HandSide.RIGHT, rightHand, displayedBrakePose)
-        val brakeRegrip = brakeRegripZero.advance(
-            fresh?.receivedNs?.takeIf {
-                allowThrottleRecenter && !requireThrottleRecenter && rightHand?.finger != null
-            }, output.right.state, right, brakeReading?.demand ?: 0f, rightRenderedGap?.let { it <= GRIP_ENTRY_LIMIT_M },
-            directRelease = closedOnLever && right.state == HandState.GRIP,
-        ) && phase != null
-        val releaseZero = throttleRecenter.advance(fresh, phase, right.state == HandState.FREE,
-            (allowThrottleRecenter || requireThrottleRecenter) && right.state != HandState.LEVER)
-        val zeroEvent = if (brakeRegrip) ThrottleZeroEvent.BRAKE_REGRIP else releaseZero
-        val waitingForZero = (requireThrottleRecenter && zeroEvent != ThrottleZeroEvent.RECENTERED) ||
-            zeroEvent == ThrottleZeroEvent.SETTLING || zeroEvent == ThrottleZeroEvent.OPEN_CONFIRMED
-        if (phase == null || waitingForZero) armed = false
-        val initial = phase != null && zero == null && !waitingForZero && zeroEvent == null
-        if (initial || zeroEvent == ThrottleZeroEvent.RECENTERED || brakeRegrip) zero = phase
-        val twist = phase?.let { p -> zero?.let { wrap(p - it) } }
-        if (!waitingForZero && twist != null && canArm(twist)) armed = true
-        previousTwist = twist.takeUnless { waitingForZero }
-        val throttle = if (!closedOnLever && armed && twist != null) throttleForTwist(twist, throttleTravel) else 0f
+        val returnGap = rightRenderedGap ?: if (fistReleaseBrake)
+            renderedGripGap(HandSide.RIGHT, rightHand, previous) else null
+        val returnLimit = if (fistReleaseBrake) BRAKE_DOCK_PALM_LIMIT_M else GRIP_ENTRY_LIMIT_M
+        val throttle = wristThrottle.advance(fresh, right, phase, brakeReading?.demand ?: 0f,
+            returnGap?.let { it <= returnLimit }, closedOnLever, allowThrottleRecenter, requireThrottleRecenter)
         val leftTravel = travel(HandSide.LEFT, fresh?.left, left, output.left, target)
         val rightTravel = brakeReading?.demand ?: 0f
         val leftLatch = latches.getValue(HandSide.LEFT)
@@ -304,10 +285,10 @@ internal class GripControl(
                     decisions[0].reason == HandReason.FOLLOWING || decisions[0].reason == HandReason.OFF_TRACK
                 })
         }
-        output = BenchOutput(nowNs, input?.sourceTime, pose, left, right, throttle, rightTravel,
-            trigger, response, !armed, twist, residuals[0], residuals[1], brakeTrace,
+        output = BenchOutput(nowNs, input?.sourceTime, pose, left, right, throttle.demand, rightTravel,
+            trigger, response, throttle.awaitingZero, throttle.twist, residuals[0], residuals[1], brakeTrace,
             GripAuthority.entries[actualDirectionMask], reacquisitionPose,
-            if (initial) ThrottleZeroEvent.INITIAL else zeroEvent, zero, gripTrace,
+            throttle.event, throttle.zero, gripTrace,
             renderedGripGap(HandSide.LEFT, fresh?.left, displayedBrakePose),
             rightRenderedGap)
         return output
@@ -317,9 +298,6 @@ internal class GripControl(
         if (hand != null && display != null) solver.residual(GripSample(side, hand.palm), display) else null
 
     private val HandSide.gripBit get() = if (this == HandSide.LEFT) 1 else 2
-
-    private fun canArm(twist: Float) = abs(twist) <= THROTTLE_ZERO ||
-        previousTwist?.let { it * twist < 0f && abs(it - twist) < 0.65f } == true
 
     private fun decide(side: HandSide, hand: HandInput?, old: HandDecision, pose: MotoPose, window: Float,
         missing: HandReason, display: MotoPose?, sampleNs: Long?): HandDecision {
@@ -503,11 +481,6 @@ internal class GripControl(
         val pz = hand.palmNormal.dot(z)
         if (py * py + pz * pz < 0.09f) return null
         return atan2(pz, py)
-    }
-
-    private fun wrap(value: Float): Float {
-        val pi = PI.toFloat()
-        return if (value > pi) value - 2 * pi else if (value < -pi) value + 2 * pi else value
     }
 
     private data class BrakeTouch(val sampleNs: Long, val neutral: Float, val fraction: Float)

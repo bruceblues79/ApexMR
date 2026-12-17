@@ -3,44 +3,97 @@ package com.apexmr.centripetal.practice
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.PI
 import kotlin.math.sin
 
 internal enum class ThrottleZeroEvent { INITIAL, OPEN_CONFIRMED, SETTLING, RECENTERED, BRAKE_REGRIP }
 
-internal class BrakeRegripZero {
-    private var lastSample: Long? = null
-    private var pulledBrake = false
-    private var releasedAt: Long? = null
-    private var stayedNearGrip = false
+internal const val THROTTLE_ZERO = .07f
 
-    fun advance(stamp: Long?, previous: HandState, decision: HandDecision, demand: Float,
-                nearRenderedGrip: Boolean?, directRelease: Boolean = false): Boolean {
+internal class WristThrottle(private val travel: ThrottleTravel, private val fullLoopBrake: Boolean) {
+    data class Reading(val demand: Float, val awaitingZero: Boolean, val twist: Float?,
+        val event: ThrottleZeroEvent?, val zero: Float?)
+
+    private enum class Drive { LOCKED, SEEK_ZERO, READY }
+    private var drive = Drive.LOCKED
+    private var zero: Float? = null
+    private var previousTwist: Float? = null
+    private val deliberateRelease = ThrottleRecenter()
+    private val brakeReturn = BrakeReturn(fullLoopBrake)
+
+    fun advance(frame: HandFrame?, right: HandDecision, phase: Float?, brake: Float,
+                nearGrip: Boolean?, fistRelease: Boolean,
+                allowRecenter: Boolean, requireResetZero: Boolean): Reading {
+        val hand = frame?.right
+        val backFromBrake = brakeReturn.advance(
+            frame?.takeIf { allowRecenter && !requireResetZero && hand?.finger != null },
+            right, brake, nearGrip, hand?.curl?.let { it <= .35f } == true, phase != null,
+        )
+        val releaseEvent = deliberateRelease.advance(frame, phase, right.state == HandState.FREE,
+            requireResetZero || (allowRecenter && right.state != HandState.LEVER))
+        val event = if (backFromBrake) ThrottleZeroEvent.BRAKE_REGRIP else releaseEvent
+        val blocked = (requireResetZero && event != ThrottleZeroEvent.RECENTERED) ||
+            event == ThrottleZeroEvent.SETTLING || event == ThrottleZeroEvent.OPEN_CONFIRMED
+        val initial = phase != null && zero == null && !blocked && event == null
+        if (initial || event == ThrottleZeroEvent.RECENTERED || backFromBrake) zero = phase
+        val twist = phase?.let { p -> zero?.let { wrap(p - it) } }
+        drive = when {
+            blocked || twist == null -> Drive.LOCKED
+            drive == Drive.READY || abs(twist) <= THROTTLE_ZERO ||
+                previousTwist?.let { it * twist < 0f && abs(it - twist) < .65f } == true -> Drive.READY
+            else -> Drive.SEEK_ZERO
+        }
+        previousTwist = twist.takeUnless { blocked }
+        val demand = if (drive == Drive.READY && !fistRelease && !backFromBrake)
+            throttleForTwist(checkNotNull(twist), travel) else 0f
+        return Reading(demand, drive != Drive.READY, twist, if (initial) ThrottleZeroEvent.INITIAL else event, zero)
+    }
+
+    private fun wrap(value: Float): Float {
+        val pi = PI.toFloat()
+        return if (value > pi) value - 2 * pi else if (value < -pi) value + 2 * pi else value
+    }
+}
+
+private class BrakeReturn(private val fullLoop: Boolean) {
+    private sealed interface State {
+        data object Idle : State
+        data class Holding(val applied: Boolean) : State
+        data class Returning(val releasedAt: Long, val stayedNearGrip: Boolean) : State
+    }
+
+    private var lastSample: Long? = null
+    private var lastSource: Long? = null
+    private var state: State = State.Idle
+
+    fun advance(frame: HandFrame?, decision: HandDecision, demand: Float,
+                nearGrip: Boolean?, openHand: Boolean, hasPhase: Boolean): Boolean {
+        val stamp = frame?.receivedNs
         val last = lastSample
+        if (fullLoop && (nearGrip != true || openHand)) state = State.Idle
+        if (frame != null && (frame.sourceTime == lastSource || stamp == last)) return false
         lastSample = stamp
-        if (stamp == null || last == null || stamp - last !in 1..GRIP_SAMPLE_MAX_AGE_NS) {
-            pulledBrake = false
-            releasedAt = null
+        lastSource = frame?.sourceTime
+        if (stamp == null || last == null || stamp - last !in 1..GRIP_SAMPLE_MAX_AGE_NS) state = State.Idle
+        if (stamp == null || (fullLoop && (nearGrip != true || openHand))) return false
+        val current = state
+        if (decision.state == HandState.LEVER) {
+            state = State.Holding((current as? State.Holding)?.applied == true ||
+                (demand > 0f && (fullLoop || decision.brakeContact != BrakeContact.GRACE)))
+            return false
         }
-        if (stamp == null) return false
-        if (previous == HandState.LEVER && directRelease) {
-            val eligible = pulledBrake && nearRenderedGrip == true
-            pulledBrake = false
-            releasedAt = null
-            return eligible
-        } else if (decision.state == HandState.LEVER) {
-            pulledBrake = pulledBrake || (demand > 0f && decision.brakeContact != BrakeContact.GRACE)
-            releasedAt = null
-        } else if (previous == HandState.LEVER) {
-            releasedAt = stamp.takeIf { pulledBrake && decision.reason == HandReason.LEVER_OFF_TRACK }
-            stayedNearGrip = nearRenderedGrip == true
-            pulledBrake = false
-        } else {
-            stayedNearGrip = stayedNearGrip && nearRenderedGrip == true
-        }
-        val deadline = if (stayedNearGrip) 320_000_000L else 150_000_000L
-        val regrip = releasedAt?.let { stamp - it <= deadline } == true
-        if (!regrip || decision.state == HandState.GRIP) releasedAt = null
-        return regrip && decision.reason == HandReason.ACQUIRED
+        val returning = when (current) {
+            State.Idle -> null
+            is State.Holding -> if (current.applied && (decision.reason == HandReason.LEVER_OFF_TRACK ||
+                (fullLoop && decision.reason == HandReason.ACQUIRED)))
+                State.Returning(stamp, nearGrip == true) else null
+            is State.Returning -> current.copy(stayedNearGrip = current.stayedNearGrip && nearGrip == true)
+        }?.takeIf { stamp - it.releasedAt <= if (it.stayedNearGrip) 320_000_000L else 150_000_000L }
+        val acquired = decision.state == HandState.GRIP
+        val recenter = returning != null && acquired && hasPhase &&
+            (fullLoop || decision.reason == HandReason.ACQUIRED)
+        state = if (acquired && (hasPhase || !fullLoop)) State.Idle else returning ?: State.Idle
+        return recenter
     }
 }
 
