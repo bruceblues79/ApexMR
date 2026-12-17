@@ -19,20 +19,27 @@ class FreePracticeCaptureTest {
         val track = File(checkNotNull(System.getProperty("ride.track"))).resolveSibling("rejoin-loop.tsv")
             .reader().use(RideTrack::read)
         val physics = RidePhysics(track)
-        val ride = CaptureRide(geometry, physics, window, frames.first().at, 0.0)
-        val rolling = CaptureRide(geometry, physics, window, frames.first().at, 43.0 / 3.6)
+        val legacy = CaptureRide(geometry, physics, window, frames.first().at, 0.0, relative = false)
+        val ride = CaptureRide(geometry, physics, window, frames.first().at, 0.0, relative = true)
+        val rolling = CaptureRide(geometry, physics, window, frames.first().at, 43.0 / 3.6, relative = true)
+        val matchedDisplay = CaptureRide(geometry, physics, window, frames.first().at, 0.0, relative = true)
         var benchBrake = 0
         var rideBrake = 0
         var gatedBrake = 0
         var divergent = 0
+        var matchedDifferences = 0
         var firstDockDiff = false
         var previousBenchBrake = 0f
         var mostRecentBenchDock = false
         for ((now, frame) in frames.distinctBy { it.frame.sourceTime }) {
             val b = bench.advance(frame, now)
             val g = gatedSamePose.advance(frame, now)
+            val old = legacy.accept(frame, now)
             val r = ride.accept(frame, now)
             val moving = rolling.accept(frame, now)
+            val matched = matchedDisplay.accept(frame, now, legacy.usedDisplay)
+            if (old.brake != matched.brake || (old.right.state == HandState.LEVER) != (matched.right.state == HandState.LEVER))
+                matchedDifferences++
             if (!firstDockDiff && b.rightBrakeTrace?.canDock == true && g.rightBrakeTrace?.canDock != true) {
                 firstDockDiff = true
                 println("First dock difference at ${(now - frames.first().at) / 1e9}s: " +
@@ -45,10 +52,12 @@ class FreePracticeCaptureTest {
             }
             if (previousBenchBrake == 0f && b.brake > 0f) {
                 val elapsed = (now - frames.first().at) / 1e9
-                println("Bench first pull at ${elapsed}s: bench=${b.brake}; ride=${r.brake}; " +
-                    "rolling=${moving.brake}; rolling km/h=${rolling.state.speed * 3.6}")
-                assertTrue("Recorded pull at ${elapsed}s was missed in free practice", r.brake > 0f)
+                println("Bench first pull at ${elapsed}s: bench=${b.brake}; legacy=${old.brake}; ride=${r.brake}; " +
+                    "matched=${matched.brake}; rolling=${moving.brake}; rolling km/h=${rolling.state.speed * 3.6}; " +
+                    "legacy display=${legacy.usedDisplay}; relative display=${ride.usedDisplay}")
+                assertTrue("Recorded pull at ${elapsed}s was missed against the recorded geometry", matched.brake > 0f)
                 if (benchBrake == 0) {
+                    assertTrue("First recorded pull was missed at rest", r.brake > 0f)
                     assertTrue("First recorded pull was missed while rolling", moving.brake > 0f)
                     assertTrue("Rolling reproduction must be moving", rolling.state.speed > 8.0)
                 }
@@ -60,7 +69,9 @@ class FreePracticeCaptureTest {
             if (g.brake > 0f) gatedBrake++
             if (b.right.state != r.right.state || b.brake != r.brake) divergent++
         }
-        println("Capture frames=${frames.size}, bench braking=$benchBrake, gated braking=$gatedBrake, ride braking=$rideBrake, differing=$divergent")
+        println("Capture frames=${frames.size}, bench braking=$benchBrake, gated braking=$gatedBrake, " +
+            "ride braking=$rideBrake, differing=$divergent, matched display brake differences=$matchedDifferences")
+        assertEquals("Brake decisions must stay identical for the same rendered bar and hand input", 0, matchedDifferences)
         assertTrue("Capture must contain deliberate braking", benchBrake > 0)
     }
 
@@ -70,23 +81,26 @@ class FreePracticeCaptureTest {
         private val window: ObservationWindow,
         private var nextTick: Long,
         speed: Double,
+        relative: Boolean,
     ) {
         private val grip = ObservedGrip(geometry, captureBrake = true, preferLeftDirection = true,
             requireGripBeforeBrake = true, recenterThrottleOnRelease = true,
-            throttleTravel = ThrottleTravel.FREE_PRACTICE)
+            throttleTravel = ThrottleTravel.FREE_PRACTICE, relativeDirection = relative)
         var state = physics.start().copy(speed = speed)
+            private set
+        var usedDisplay = state.displayPose(geometry)
             private set
         private var previousSample: ControlSample? = null
 
-        fun accept(frame: HandFrame, now: Long): BenchOutput {
+        fun accept(frame: HandFrame, now: Long, forcedDisplay: MotoPose? = null): BenchOutput {
             while (nextTick < now) {
                 val input = qualifyObservedInput(previousSample, nextTick, window)
                 state = physics.stepFreePractice(state, input.lowSpeedCommand(state), reset = false)
                 nextTick += OBS_TICK_NS
             }
-            val display = state.displayPose(geometry)
-            return grip.publish(frame, now, window.copy(driving = state.phase == RidePhase.DRIVING),
-                display.takeIf { state.speed == 0.0 }, display)
+            usedDisplay = forcedDisplay ?: state.displayPose(geometry)
+            return grip.publish(frame, now, window.copy(driving = forcedDisplay != null || state.phase == RidePhase.DRIVING),
+                usedDisplay.takeIf { state.speed == 0.0 }, usedDisplay)
                 .also { previousSample = it }.output
         }
     }

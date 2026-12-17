@@ -111,8 +111,13 @@ internal class GripControl(
     private val preferLeftDirection: Boolean = false,
     private val requireGripBeforeBrake: Boolean = false,
     private val throttleTravel: ThrottleTravel = ThrottleTravel.STANDARD,
+    relativeDirection: Boolean = false,
 ) {
     private val solver = GripSolver(geometry)
+    private val relative = if (relativeDirection) {
+        require(preferLeftDirection)
+        RelativeGripDirection(geometry, solver)
+    } else null
     private val rightBrake = RightBrake(geometry)
     private var output = BenchOutput(pose = initial)
     private var lastTime: Long? = null
@@ -163,7 +168,9 @@ internal class GripControl(
         val directionPalms = palms.filter { directionMask and it.side.gripBit != 0 }
         val previousDirectionMask = output.authority.mask
         val transfer = directionMask != previousDirectionMask
-        val target = if (transfer) {
+        val target = if (relative != null) {
+            relative.advance(previous, displayedBrakePose, directionPalms.singleOrNull(), window)
+        } else if (transfer) {
             val continuing = directionPalms.filter { previousDirectionMask and it.side.gripBit != 0 }.mapNotNull { sample ->
                 previousPalms[sample.side.ordinal]?.let { old ->
                     sample.copy(point = solver.jacobian(sample.side, previous).point + (sample.point - old))
@@ -221,14 +228,18 @@ internal class GripControl(
         val right = confirmed[1]
         val retained = palms.filter { confirmed[it.side.ordinal].state == HandState.GRIP }
         val actualDirectionMask = retained.fold(0) { mask, sample -> mask or (directionMask and sample.side.gripBit) }
-        if (retained.size != palms.size) {
+        if (relative != null) {
+            relative.retain(retained.singleOrNull { actualDirectionMask and it.side.gripBit != 0 }?.side)
+        } else if (retained.size != palms.size) {
             handoffOffsets.fill(null)
             for (sample in retained.filter { actualDirectionMask and it.side.gripBit != 0 }) {
                 handoffOffsets[sample.side.ordinal] = solver.jacobian(sample.side, target).point - sample.point
             }
         }
-        previousPalms.fill(null)
-        for (sample in retained) previousPalms[sample.side.ordinal] = sample.point
+        if (relative == null) {
+            previousPalms.fill(null)
+            for (sample in retained) previousPalms[sample.side.ordinal] = sample.point
+        }
         val response = when {
             transfer || retained.size != palms.size -> Response.TRANSFER
             actualDirectionMask == 0 -> Response.HOLD

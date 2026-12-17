@@ -40,9 +40,10 @@ internal class ObservedGrip(
     preferLeftDirection: Boolean = false, requireGripBeforeBrake: Boolean = false,
     private val recenterThrottleOnRelease: Boolean = false,
     throttleTravel: ThrottleTravel = ThrottleTravel.STANDARD,
+    relativeDirection: Boolean = false,
 ) {
     private val grip = GripControl(geometry, captureBrake = captureBrake, preferLeftDirection = preferLeftDirection,
-        requireGripBeforeBrake = requireGripBeforeBrake, throttleTravel = throttleTravel)
+        requireGripBeforeBrake = requireGripBeforeBrake, throttleTravel = throttleTravel, relativeDirection = relativeDirection)
     private var previousWindow: ObservationWindow? = null
     private var lastFrame: HandFrame? = null
     private var lastFresh = false
