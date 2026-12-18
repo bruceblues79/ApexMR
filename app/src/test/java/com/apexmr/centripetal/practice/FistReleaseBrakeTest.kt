@@ -18,10 +18,10 @@ class FistReleaseBrakeTest {
             (3 * support + index) / 4, index, rod.takeIf { contact },
             reachingLever = index < .52f && support - index > .12f, leastFingerCurl = minOf(index, support))
 
-    private inner class Ride(private val twoHands: Boolean = true) {
+    private inner class Ride(private val twoHands: Boolean = true, retainGripInWorkspace: Boolean = false) {
         private val control = GripControl(geometry, captureBrake = true, preferLeftDirection = true,
             requireGripBeforeBrake = true, throttleTravel = ThrottleTravel.FREE_PRACTICE,
-            relativeDirection = true, fistReleaseBrake = true)
+            relativeDirection = true, fistReleaseBrake = true, retainGripInWorkspace = retainGripInWorkspace)
         private var ns = 0L
         fun step(right: HandInput?, age: Long = 0, reset: Boolean = false): BenchOutput {
             ns += 16_000_000L
@@ -38,8 +38,8 @@ class FistReleaseBrakeTest {
     }
 
     @Test fun contactCutsGasBeforeTheFirstPullAndFullFistReturnsToGrip() {
-        for (twoHands in listOf(true, false)) {
-            val ride = Ride(twoHands)
+        for (workspace in listOf(false, true)) for (twoHands in listOf(true, false)) {
+            val ride = Ride(twoHands, workspace)
             ride.acquire()
             val touch = ride.step(hand(.29f))
             assertEquals(HandState.LEVER, touch.right.state)
@@ -63,6 +63,42 @@ class FistReleaseBrakeTest {
             assertEquals(0f, ride.step(hand(.86f)).throttle, 0f)
             assertTrue(ride.step(hand(.86f, twist = .44f)).throttle > 0f)
         }
+    }
+
+    @Test fun sameHandMotionSeparatesGripRetentionFromDirectionAndThrottleRelease() {
+        val baseline = Ride()
+        val candidate = Ride(retainGripInWorkspace = true)
+        for (ride in listOf(baseline, candidate)) ride.acquire()
+        val drift = hand(.92f, contact = false).copy(palm = palm + Meters(z = .08f))
+        var before = baseline.step(drift)
+        var after = candidate.step(drift)
+        repeat(8) {
+            before = baseline.step(drift)
+            after = candidate.step(drift)
+        }
+        assertEquals(HandState.FREE, before.right.state)
+        assertEquals(0f, before.throttle, 0f)
+        assertEquals(HandState.GRIP, after.right.state)
+        assertEquals(1f, after.throttle, .00001f)
+        assertEquals(GripAuthority.LEFT, after.authority)
+        assertEquals(pose, after.pose)
+
+        val pointing = hand(.20f, contact = false).copy(palm = drift.palm)
+        assertEquals(HandState.GRIP, candidate.step(pointing).right.state)
+        val opened = candidate.step(hand(.15f, support = .15f, contact = false).copy(palm = drift.palm))
+        assertEquals(HandReason.OPEN, opened.right.reason)
+        assertEquals(0f, opened.throttle, 0f)
+        assertEquals(HandReason.FAR, candidate.step(drift).right.reason)
+        candidate.step(hand(.94f, twist = 0f, contact = false))
+
+        val outside = candidate.step(drift.copy(palm = palm + Meters(z = .25f)))
+        assertEquals(HandReason.WORKSPACE_EXIT, outside.right.reason)
+        assertEquals(0f, outside.throttle, 0f)
+        assertEquals(HandReason.FAR, candidate.step(drift).right.reason)
+        candidate.step(hand(.94f, twist = 0f, contact = false))
+        val stale = candidate.step(hand(.94f, contact = false), age = GRIP_SAMPLE_MAX_AGE_NS + 1)
+        assertEquals(HandReason.STALE, stale.right.reason)
+        assertEquals(0f, stale.throttle, 0f)
     }
 
     @Test fun moderatelyBentFirstContactStillDocksWithoutWideningTheContactArea() {

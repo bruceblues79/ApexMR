@@ -1,6 +1,7 @@
 package com.apexmr.centripetal.ride
 
 import android.util.Log
+import com.apexmr.centripetal.practice.BASE_GRIP_WIDTH
 import com.apexmr.centripetal.practice.HandInput
 import com.apexmr.centripetal.practice.HandFrame
 import com.apexmr.centripetal.practice.MotoGeometry
@@ -25,6 +26,7 @@ internal class RideObserver(
         captureBrake = liveFreePractice, preferLeftDirection = liveFreePractice, requireGripBeforeBrake = liveFreePractice,
         recenterThrottleOnRelease = liveFreePractice, relativeDirection = liveFreePractice,
         fistReleaseBrake = liveFreePractice,
+        retainGripInWorkspace = liveFreePractice && mode == ObservationMode.LIVE && geometry.gripWidth == BASE_GRIP_WIDTH,
         throttleTravel = if (liveFreePractice) ThrottleTravel.FREE_PRACTICE else ThrottleTravel.STANDARD)
     private val rows = ArrayList<String>()
     private val prefix = "observe-${mode.name.lowercase()}-${replay?.name?.lowercase() ?:

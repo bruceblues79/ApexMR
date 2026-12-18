@@ -9,6 +9,8 @@ internal const val GRIP_SAMPLE_MAX_AGE_NS = 80_000_000L
 private const val DISPLAY_GRIP_LIMIT_M = 0.075f
 private const val GRIP_FIT_LIMIT_M = 0.065f
 private const val GRIP_ENTRY_LIMIT_M = 0.048f
+private const val GRIP_WORKSPACE_RADIUS_M = 0.24f
+private const val GRIP_RELEASE_CURL = 0.35f
 private const val FIST_FINGER_CURL_MIN = 0.80f
 private const val BRAKE_RELEASE_FIST_CURL = 0.86f
 private const val BRAKE_ENTRY_CURL_LIMIT = 0.74f
@@ -66,7 +68,7 @@ internal data class HandFrame(
 
 internal enum class HandState { FREE, GRIP, LEVER }
 internal enum class HandReason { LOST, STALE, OPEN, FAR, ACQUIRED, FOLLOWING, OFF_TRACK, DISPLAY_OFF_TRACK,
-    DOCKING, DOCKED, SQUEEZING, LEVER_OFF_TRACK }
+    DOCKING, DOCKED, SQUEEZING, LEVER_OFF_TRACK, WORKSPACE_EXIT }
 internal enum class Response { HOLD, SINGLE, SHARED, CONFLICT, TRANSFER }
 internal enum class GripAuthority(val mask: Int) { NONE(0), LEFT(1), RIGHT(2), BOTH(3) }
 
@@ -113,8 +115,10 @@ internal class GripControl(
     private val throttleTravel: ThrottleTravel = ThrottleTravel.STANDARD,
     relativeDirection: Boolean = false,
     private val fistReleaseBrake: Boolean = false,
+    private val retainGripInWorkspace: Boolean = false,
 ) {
     private val solver = GripSolver(geometry)
+    private val neutralGripPoints = HandSide.entries.map { solver.point(it, MotoPose()) }
     private val relative = if (relativeDirection) {
         require(preferLeftDirection)
         RelativeGripDirection(geometry, solver)
@@ -217,7 +221,7 @@ internal class GripControl(
         val residuals = HandSide.entries.map { side ->
             fresh?.get(side)?.let { solver.residual(GripSample(side, it.palm), target) }
         }
-        for (side in HandSide.entries) {
+        if (!retainGripInWorkspace) for (side in HandSide.entries) {
             val i = side.ordinal
             val error = residuals[i]
             if (confirmed[i].state != HandState.GRIP || error == null || error <= DISPLAY_GRIP_LIMIT_M) {
@@ -338,6 +342,16 @@ internal class GripControl(
         val fist = hand.leastFingerCurl?.let { it >= FIST_FINGER_CURL_MIN } ?: (curl >= 0.60f)
         val gripReady = !maintaining && fist && visibleError <= GRIP_ENTRY_LIMIT_M
         fun gripDecision(): HandDecision {
+            if (maintaining && retainGripInWorkspace) {
+                if (hand.curl <= GRIP_RELEASE_CURL && hand.supportingFingersCurl <= GRIP_RELEASE_CURL)
+                    return HandDecision(HandState.FREE, HandReason.OPEN)
+                // Follow cockpit roll, but keep the operating space independent of handlebar steer.
+                val palm = hand.palm.rotated(Meters(z = 1f), -(display ?: pose).roll)
+                val distance = (palm - neutralGripPoints[side.ordinal]).length()
+                return if (distance <= GRIP_WORKSPACE_RADIUS_M)
+                    HandDecision(HandState.GRIP, HandReason.FOLLOWING, visibleError)
+                else HandDecision(HandState.FREE, HandReason.WORKSPACE_EXIT, distance)
+            }
             if ((maintaining && curl < 0.45f) || (!maintaining && !fist))
                 return HandDecision(HandState.FREE, HandReason.OPEN)
             if (!maintaining)
