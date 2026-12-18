@@ -43,11 +43,12 @@ internal class ObservedGrip(
     relativeDirection: Boolean = false,
     fistReleaseBrake: Boolean = false,
     retainGripInWorkspace: Boolean = false,
+    allowBrakeEntryExtension: Boolean = false,
 ) {
     private val grip = GripControl(geometry, captureBrake = captureBrake, preferLeftDirection = preferLeftDirection,
         requireGripBeforeBrake = requireGripBeforeBrake, throttleTravel = throttleTravel,
         relativeDirection = relativeDirection, fistReleaseBrake = fistReleaseBrake,
-        retainGripInWorkspace = retainGripInWorkspace)
+        retainGripInWorkspace = retainGripInWorkspace, allowBrakeEntryExtension = allowBrakeEntryExtension)
     private var previousWindow: ObservationWindow? = null
     private var lastFrame: HandFrame? = null
     private var lastFresh = false

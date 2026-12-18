@@ -2,8 +2,10 @@ package com.apexmr.centripetal.practice
 
 import kotlin.math.cos
 import kotlin.math.sin
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class FistReleaseBrakeTest {
@@ -18,10 +20,12 @@ class FistReleaseBrakeTest {
             (3 * support + index) / 4, index, rod.takeIf { contact },
             reachingLever = index < .52f && support - index > .12f, leastFingerCurl = minOf(index, support))
 
-    private inner class Ride(private val twoHands: Boolean = true, retainGripInWorkspace: Boolean = false) {
+    private inner class Ride(private val twoHands: Boolean = true, retainGripInWorkspace: Boolean = false,
+                             allowBrakeEntryExtension: Boolean = false) {
         private val control = GripControl(geometry, captureBrake = true, preferLeftDirection = true,
             requireGripBeforeBrake = true, throttleTravel = ThrottleTravel.FREE_PRACTICE,
-            relativeDirection = true, fistReleaseBrake = true, retainGripInWorkspace = retainGripInWorkspace)
+            relativeDirection = true, fistReleaseBrake = true, retainGripInWorkspace = retainGripInWorkspace,
+            allowBrakeEntryExtension = allowBrakeEntryExtension)
         private var ns = 0L
         fun step(right: HandInput?, age: Long = 0, reset: Boolean = false): BenchOutput {
             ns += 16_000_000L
@@ -197,7 +201,7 @@ class FistReleaseBrakeTest {
     }
 
     @Test fun openHandSweepingOntoRodThenClosingInPlaceCannotDock() {
-        val ride = Ride()
+        val ride = Ride(allowBrakeEntryExtension = true)
         val open = hand(.20f, support = .25f)
         ride.step(open.copy(finger = rod + Meters(y = .10f)))
         assertEquals(HandState.FREE, ride.step(open).right.state)
@@ -206,6 +210,82 @@ class FistReleaseBrakeTest {
         val grip = ride.step(hand(.94f))
         assertEquals(HandState.GRIP, grip.right.state)
         assertEquals(0f, grip.brake, 0f)
+    }
+
+    @Test fun lateExtensionDocksFromAnExistingGripAndKeepsOilAndBrakeExclusive() {
+        for (enabled in listOf(false, true)) {
+            val ride = Ride(retainGripInWorkspace = true, allowBrakeEntryExtension = enabled)
+            ride.acquire()
+            val crossing = ride.step(hand(.75f))
+            assertEquals(HandState.GRIP, crossing.right.state)
+            assertEquals(1f, crossing.throttle, .00001f)
+            val extension = ride.step(hand(.67f))
+            assertEquals(if (enabled) HandState.LEVER else HandState.GRIP, extension.right.state)
+            assertEquals(if (enabled) 0f else 1f, extension.throttle, .00001f)
+            assertEquals(0f, extension.brake, 0f)
+            if (enabled) {
+                val pull = ride.step(hand(.81f))
+                assertTrue(pull.brake > 0f)
+                assertEquals(0f, pull.throttle, 0f)
+            }
+        }
+    }
+
+    @Test fun curlingAcrossAThresholdAfterTinyTrackingJitterDoesNotBrake() {
+        val ride = Ride(retainGripInWorkspace = true, allowBrakeEntryExtension = true)
+        ride.acquire()
+        for (index in listOf(.741f, .739f, .82f)) {
+            val output = ride.step(hand(index))
+            assertEquals(HandState.GRIP, output.right.state)
+            assertEquals(0f, output.brake, 0f)
+            assertEquals(1f, output.throttle, .00001f)
+        }
+    }
+
+    @Test fun delayedDockExpiresOrCancelsIfContactOrSupportIsInterrupted() {
+        for (route in listOf("timeout", "finger", "palm", "stale", "support")) {
+            val ride = Ride(retainGripInWorkspace = true, allowBrakeEntryExtension = true)
+            ride.acquire()
+            ride.step(hand(.78f))
+            when (route) {
+                "timeout" -> repeat(2) { ride.step(hand(.78f)) }
+                "finger" -> ride.step(hand(.78f, contact = false))
+                "palm" -> ride.step(hand(.78f, near = false))
+                "stale" -> ride.step(hand(.78f), age = GRIP_SAMPLE_MAX_AGE_NS + 1)
+                "support" -> ride.step(hand(.78f, support = .59f))
+            }
+            val late = ride.step(hand(.67f))
+            assertTrue(route, late.right.state != HandState.LEVER)
+            assertEquals(route, 0f, late.brake, 0f)
+        }
+    }
+
+    @Test fun swanNearMissesReplayAgainstBothEntryRules() {
+        val source = System.getenv("APEX_BRAKE_ENTRY_CAPTURE")?.let(::File)
+        assumeTrue("Set APEX_BRAKE_ENTRY_CAPTURE to the 11:42 observation CSV", source != null)
+        val windows = listOf(8438..8445 to 8443, 18214..18222 to 18219, 20813..20818 to 20816,
+            17934..17979 to null)
+        val rows = checkNotNull(source).readLines()
+        val columns = rows.first().split(',').withIndex().associate { it.value to it.index }
+        val byTick = rows.drop(1).associate { it.substringBefore(',').toInt() to it.split(',') }
+        val contactLimit = geometry.rightLeverInradius + BRAKE_BODY_DOCK_GAP_M
+        for ((window, expected) in windows) for (enabled in listOf(false, true)) {
+            val entry = BrakeEntry(enabled)
+            var lastPublish: String? = null
+            val dock = window.firstOrNull { tick ->
+                val row = byTick.getValue(tick)
+                fun value(column: String) = row[columns.getValue(column)]
+                val published = value("published_ns")
+                if (published == lastPublish) return@firstOrNull false
+                lastPublish = published
+                entry.advance(value("received_ns").toLong(),
+                    value("brake_approach_rod_gap_m").toFloatOrNull()?.let { it <= contactLimit },
+                    value("right_rendered_grip_gap_m").toFloat() <= .065f,
+                    value("brake_index_curl").toFloat(), value("brake_support_curl").toFloat() >= .60f,
+                    value("right_state") == "GRIP")
+            }
+            assertEquals("$window with deferred entry=$enabled", expected.takeIf { enabled }, dock)
+        }
     }
 
     @Test fun nearBrakeExitCanFinishAtTheGripButCannotSurviveAnInterruptedReturn() {

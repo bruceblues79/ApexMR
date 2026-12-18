@@ -22,11 +22,12 @@ internal class RideObserver(
         ObservationMode.FAULTS -> FaultFixture()
     }
     private val liveFreePractice = fullLoop && replay == null
+    private val live64cm = liveFreePractice && mode == ObservationMode.LIVE && geometry.gripWidth == BASE_GRIP_WIDTH
     private val control = ObservedGrip(geometry, requireOpenOnEntry = replay == null,
         captureBrake = liveFreePractice, preferLeftDirection = liveFreePractice, requireGripBeforeBrake = liveFreePractice,
         recenterThrottleOnRelease = liveFreePractice, relativeDirection = liveFreePractice,
         fistReleaseBrake = liveFreePractice,
-        retainGripInWorkspace = liveFreePractice && mode == ObservationMode.LIVE && geometry.gripWidth == BASE_GRIP_WIDTH,
+        retainGripInWorkspace = live64cm, allowBrakeEntryExtension = live64cm,
         throttleTravel = if (liveFreePractice) ThrottleTravel.FREE_PRACTICE else ThrottleTravel.STANDARD)
     private val rows = ArrayList<String>()
     private val prefix = "observe-${mode.name.lowercase()}-${replay?.name?.lowercase() ?:
