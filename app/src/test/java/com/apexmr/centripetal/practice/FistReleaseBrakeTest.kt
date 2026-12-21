@@ -269,6 +269,73 @@ private inner class Ride(private val twoHands: Boolean = true, private val retai
         }
     }
 
+    @Test fun sustainedExtensionWhileAlreadyInsideTakesTheLeverWithoutFirstClosingTheThrottle() {
+        for (height in BrakeHeight.entries) {
+            val layout = MotoGeometry(BASE_GRIP_WIDTH, height.dropM)
+            val ride = Ride(retainGripInWorkspace = true, allowBrakeEntryExtension = true, layout = layout)
+            ride.acquire()
+            repeat(8) { assertEquals(HandState.GRIP, ride.step(hand(.834f)).right.state) }
+            for (curl in listOf(.816f, .747f)) assertEquals(1f, ride.step(hand(curl)).throttle, .00001f)
+            val dock = ride.step(hand(.689f))
+            assertEquals(HandState.LEVER, dock.right.state)
+            assertEquals(0f, dock.throttle, 0f)
+            assertEquals(0f, dock.brake, 0f)
+            val pull = ride.step(hand(.81f))
+            assertTrue(pull.brake > 0f)
+            assertEquals(0f, pull.throttle, 0f)
+        }
+    }
+
+    @Test fun inZoneClosingSpikeAndBrokenContactDoNotCountAsSustainedExtension() {
+        for (route in listOf("closing", "spike", "lost contact", "lost support")) {
+            val ride = Ride(retainGripInWorkspace = true, allowBrakeEntryExtension = true)
+            ride.acquire()
+            repeat(8) { ride.step(hand(.84f)) }
+            val samples = when (route) {
+                "closing" -> listOf(hand(.62f), hand(.67f), hand(.73f))
+                "spike" -> listOf(hand(.84f), hand(.66f), hand(.85f))
+                "lost contact" -> listOf(hand(.78f, contact = false), hand(.69f), hand(.61f))
+                else -> listOf(hand(.78f, support = .59f), hand(.69f), hand(.61f))
+            }
+            for (sample in samples) {
+                val output = ride.step(sample)
+                assertEquals(route, HandState.GRIP, output.right.state)
+                assertEquals(route, 0f, output.brake, 0f)
+            }
+        }
+    }
+
+    @Test fun swanInZoneExtensionsReplayWithoutReenteringOrWaitingForZeroOil() {
+        val source = System.getenv("APEX_BRAKE_IN_ZONE_CAPTURE")?.let(::File)
+        assumeTrue("Set APEX_BRAKE_IN_ZONE_CAPTURE to the 14:19 Swan observation CSV", source != null)
+        val windows = listOf(13978..14006 to 13993, 12875..12895 to 12888)
+        val byTick = checkNotNull(source).bufferedReader().use { reader ->
+            val columns = reader.readLine().split(',')
+            reader.lineSequence().takeWhile { !it.startsWith("elapsed_realtime_ns,") }
+                .map { it.substringBefore(',').toInt() to it }
+                .filter { (tick, _) -> windows.any { tick in it.first } }
+                .associate { (tick, row) -> tick to columns.zip(row.split(',')).toMap() }
+        }
+        val contactLimit = geometry.rightLeverInradius + BRAKE_BODY_DOCK_GAP_M
+        for ((window, expected) in windows) {
+            val entry = BrakeEntry(allowExtension = true)
+            var lastPublish: String? = null
+            val dock = window.firstOrNull { tick ->
+                val row = byTick.getValue(tick)
+                val publish = row.getValue("published_ns")
+                if (publish == lastPublish) return@firstOrNull false
+                lastPublish = publish
+                assertEquals("false", row.getValue("brake_can_dock"))
+                entry.advance(row.getValue("received_ns").toLong(),
+                    row.getValue("brake_approach_rod_gap_m").toFloat() <= contactLimit,
+                    row.getValue("right_rendered_grip_gap_m").toFloat() <= .065f,
+                    row.getValue("brake_index_curl").toFloat(), row.getValue("brake_support_curl").toFloat() >= .60f,
+                    row.getValue("right_state") == "GRIP")
+            }
+            assertEquals("$window", expected, dock)
+        }
+    }
+
     @Test fun curlingAcrossAThresholdAfterTinyTrackingJitterDoesNotBrake() {
         val ride = Ride(retainGripInWorkspace = true, allowBrakeEntryExtension = true)
         ride.acquire()
