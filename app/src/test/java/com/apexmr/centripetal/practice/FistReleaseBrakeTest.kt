@@ -210,6 +210,102 @@ private inner class Ride(private val twoHands: Boolean = true, private val retai
         assertEquals(0f, detached.brake, 0f)
     }
 
+    @Test fun releasingToZeroAllowsImmediateRepullOrRegripWhenTheFingerLeavesTheLever() {
+        val repull = Ride(retainGripInWorkspace = true, allowBrakeEntryExtension = true)
+        val regrip = Ride(retainGripInWorkspace = true, allowBrakeEntryExtension = true)
+        for (ride in listOf(repull, regrip)) {
+            ride.acquire()
+            assertEquals(HandState.LEVER, ride.step(hand(.35f, support = 1f)).right.state)
+            assertTrue(ride.step(hand(.70f, support = 1f)).brake > 0f)
+            val released = ride.step(hand(.38f, support = 1f))
+            assertEquals(HandState.LEVER, released.right.state)
+            assertEquals(0f, released.brake, 0f)
+            assertEquals(0f, released.throttle, 0f)
+        }
+
+        val closing = hand(.45f, support = 1f)
+        val secondPull = repull.step(closing)
+        assertEquals(HandState.LEVER, secondPull.right.state)
+        assertTrue(secondPull.brake > 0f)
+        assertEquals(0f, secondPull.throttle, 0f)
+
+        val offRod = rod + Meters(y = .20f)
+        val leaving = regrip.step(closing.copy(finger = offRod))
+        assertEquals(HandState.FREE, leaving.right.state)
+        assertEquals(0f, leaving.brake, 0f)
+        assertEquals(0f, leaving.throttle, 0f)
+        val fist = hand(.91f, support = 1f).copy(finger = offRod)
+        val returning = regrip.step(fist)
+        assertEquals(HandState.GRIP, returning.right.state)
+        assertEquals(ThrottleZeroEvent.BRAKE_REGRIP, returning.throttleZeroEvent)
+        assertEquals(0f, returning.brake, 0f)
+        assertEquals(0f, returning.throttle, 0f)
+        assertTrue(regrip.step(hand(.91f, support = 1f, twist = .44f).copy(finger = offRod)).throttle > 0f)
+    }
+
+    @Test fun releasedBrakeWaitsThroughContactLossWithoutBrakingUntilTheFingerRecontactsTheRod() {
+        val baseline = Ride()
+        val candidate = Ride(retainGripInWorkspace = true)
+        for (ride in listOf(baseline, candidate)) {
+            ride.acquire()
+            assertEquals(HandState.LEVER, ride.step(hand(.35f)).right.state)
+            assertTrue(ride.step(hand(.70f)).brake > 0f)
+            assertEquals(0f, ride.step(hand(.38f)).brake, 0f)
+        }
+        val missing = hand(.52f).copy(finger = rod + Meters(y = .055f))
+        val old = baseline.step(missing)
+        assertEquals(BrakeContact.GRACE, old.right.brakeContact)
+        assertTrue(old.brake > 0f)
+        repeat(4) {
+            val held = candidate.step(missing)
+            assertEquals(HandState.LEVER, held.right.state)
+            assertEquals(BrakeContact.ZERO_HOLD, held.right.brakeContact)
+            assertEquals(0f, held.brake, 0f)
+            assertEquals(0f, held.throttle, 0f)
+            assertEquals(GripAuthority.LEFT, held.authority)
+        }
+        repeat(3) { baseline.step(missing) }
+        assertEquals(HandState.FREE, baseline.step(missing).right.state)
+
+        val stillOffRod = candidate.step(missing.copy(finger = rod + Meters(y = .038f)))
+        assertEquals(BrakeContact.ZERO_HOLD, stillOffRod.right.brakeContact)
+        assertEquals(0f, stillOffRod.brake, 0f)
+        val touchesAgain = candidate.step(missing.copy(finger = rod))
+        assertEquals(BrakeContact.LEVER_BODY, touchesAgain.right.brakeContact)
+        assertEquals(old.brake, touchesAgain.brake, .00001f)
+        assertEquals(0f, touchesAgain.throttle, 0f)
+    }
+
+    @Test fun releasedBrakeHoldEndsOnTimeoutSeparationUnavailableInputOrFistClosure() {
+        for (route in listOf("timeout", "far finger", "far palm", "open hand", "stale", "missing finger", "fist")) {
+            val ride = Ride(retainGripInWorkspace = true)
+            ride.acquire()
+            assertEquals(HandState.LEVER, ride.step(hand(.35f)).right.state)
+            assertTrue(ride.step(hand(.70f)).brake > 0f)
+            assertEquals(0f, ride.step(hand(.38f)).brake, 0f)
+            val missing = hand(.50f).copy(finger = rod + Meters(y = .055f))
+            repeat(if (route == "timeout") 7 else 1) {
+                assertEquals(route, BrakeContact.ZERO_HOLD, ride.step(missing).right.brakeContact)
+            }
+            val exit = when (route) {
+                "timeout" -> ride.step(hand(.50f))
+                "far finger" -> ride.step(missing.copy(finger = rod + Meters(y = .075f)))
+                "far palm" -> ride.step(missing.copy(palm = palm + Meters(y = .075f)))
+                "open hand" -> ride.step(missing.copy(curl = .25f))
+                "stale" -> ride.step(missing, age = GRIP_SAMPLE_MAX_AGE_NS + 1)
+                "missing finger" -> ride.step(missing.copy(finger = null))
+                else -> ride.step(hand(.91f, twist = .23f))
+            }
+            assertEquals(route, if (route == "fist") HandState.GRIP else HandState.FREE, exit.right.state)
+            assertEquals(route, 0f, exit.brake, 0f)
+            assertEquals(route, 0f, exit.throttle, 0f)
+            if (route == "fist") {
+                assertEquals(ThrottleZeroEvent.BRAKE_REGRIP, exit.throttleZeroEvent)
+                assertTrue(ride.step(hand(.91f, twist = .35f)).throttle > 0f)
+            }
+        }
+    }
+
     @Test fun sweepingTheLeverWhileGraspingDoesNotDockAndAContactWithoutPullDoesNotRezero() {
         val ride = Ride()
         assertEquals(HandState.FREE, ride.step(hand(.29f, support = .65f)).right.state)

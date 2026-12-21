@@ -1,6 +1,6 @@
 package com.apexmr.centripetal.practice
 
-internal class RightHandControl(private val fullLoop: Boolean) {
+internal class RightHandControl(private val fullLoop: Boolean, private val retainReleasedBrake: Boolean) {
     enum class Handoff { NONE, LEVER_EXIT, BRAKE_REGRIP }
 
     private sealed interface Return {
@@ -15,6 +15,8 @@ internal class RightHandControl(private val fullLoop: Boolean) {
         private set
     var protectClosingSweep = false
         private set
+    var releasedBrakeCanHold = false
+        private set
     private var returning: Return = Return.Idle
     private var lastSample: Long? = null
     private var lastSource: Long? = null
@@ -28,6 +30,7 @@ internal class RightHandControl(private val fullLoop: Boolean) {
     fun detach(protectSweep: Boolean = false) {
         protectClosingSweep = protectSweep && dock?.hasAppliedBrake == true
         dock = null
+        releasedBrakeCanHold = false
     }
 
     fun observeApproach(palmNear: Boolean, tracked: Boolean) {
@@ -39,6 +42,8 @@ internal class RightHandControl(private val fullLoop: Boolean) {
         decision = next
         if (next.state == HandState.GRIP) protectClosingSweep = false
         if (brake > 0f) dock?.hasAppliedBrake = true
+        releasedBrakeCanHold = retainReleasedBrake && dock?.hasAppliedBrake == true && brake == 0f &&
+            next.state == HandState.LEVER && next.brakeContact != null && next.brakeContact != BrakeContact.GRACE
         return when {
             completesBrakeReturn(frame, brake, nearGrip, wristAvailable, allowBrakeZero) -> Handoff.BRAKE_REGRIP
             fistExit -> Handoff.LEVER_EXIT

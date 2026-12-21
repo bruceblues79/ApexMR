@@ -71,7 +71,7 @@ internal enum class HandReason { LOST, STALE, OPEN, FAR, ACQUIRED, FOLLOWING, OF
 internal enum class Response { HOLD, SINGLE, SHARED, CONFLICT, TRANSFER }
 internal enum class GripAuthority(val mask: Int) { NONE(0), LEFT(1), RIGHT(2), BOTH(3) }
 
-internal enum class BrakeContact { LANDMARK, LEVER_BODY, GRACE }
+internal enum class BrakeContact { LANDMARK, LEVER_BODY, GRACE, ZERO_HOLD }
 internal data class HandDecision(
     val state: HandState,
     val reason: HandReason,
@@ -124,7 +124,7 @@ internal class GripControl(
         RelativeGripDirection(geometry, solver)
     } else null
     private val rightBrake = RightBrake(geometry)
-    private val rightControl = RightHandControl(fistReleaseBrake)
+    private val rightControl = RightHandControl(fistReleaseBrake, fistReleaseBrake && retainGripInWorkspace)
     private val brakeEntry = BrakeEntry(allowBrakeEntryExtension)
     private var output = BenchOutput(pose = initial)
     private var lastTime: Long? = null
@@ -212,8 +212,13 @@ internal class GripControl(
         val activeDock = rightControl.dock
         val brakeReading = if ((followingBrake || brakeAcquiredByPull) && activeDock != null) {
             val sample = checkNotNull(fresh)
-            rightBrake.follow(activeDock, checkNotNull(sample.right), displayedBrakePose ?: target,
-                sample.receivedNs, captureBrake).also {
+            val hand = checkNotNull(sample.right)
+            val brakePose = displayedBrakePose ?: target
+            val released = if (rightControl.releasedBrakeCanHold) RightBrake.Released(
+                nowNs, solver.residual(GripSample(HandSide.RIGHT, hand.palm), brakePose) <= BRAKE_DOCK_PALM_LIMIT_M &&
+                    hand.supportingFingersCurl >= BRAKE_REACH_SUPPORT_SEATED,
+            ) else null
+            rightBrake.follow(activeDock, hand, brakePose, sample.receivedNs, captureBrake, released).also {
                 confirmed[HandSide.RIGHT.ordinal] = if (it.contact == null)
                     HandDecision(HandState.FREE, HandReason.LEVER_OFF_TRACK, it.gap)
                 else HandDecision(HandState.LEVER,

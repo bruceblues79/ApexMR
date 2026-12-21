@@ -6,6 +6,7 @@ private const val CURL_FULL_LIMIT = 0.97f
 private const val CONTACT_TOLERANCE_M = 0.045f
 private const val HARD_SEPARATION_M = 0.065f
 private const val CONTACT_GRACE_NS = 40_000_000L
+private const val RELEASED_CONTACT_HOLD_NS = 100_000_000L
 
 internal enum class BrakeCurve {
     LINEAR, FIST_RELEASE;
@@ -52,7 +53,10 @@ internal class RightBrake(private val geometry: MotoGeometry) {
     internal data class Reading(val gap: Float?, val contact: BrakeContact? = null,
         val demand: Float = 0f, val trace: BrakeTrace? = null)
 
-    fun follow(held: Dock, hand: HandInput, pose: MotoPose, sampleNs: Long, capture: Boolean = false): Reading {
+    internal data class Released(val nowNs: Long, val nearSupportedGrip: Boolean)
+
+    fun follow(held: Dock, hand: HandInput, pose: MotoPose, sampleNs: Long, capture: Boolean = false,
+               released: Released? = null): Reading {
         val tip = hand.finger ?: return exit(null, if (capture) BrakeTrace(
             contactFraction = held.contactFraction, neutralCurl = held.neutral, exit = BrakeExit.FINGER_UNAVAILABLE,
         ) else null)
@@ -78,6 +82,22 @@ internal class RightBrake(private val geometry: MotoGeometry) {
             contactFraction = held.contactFraction, neutralCurl = held.neutral,
             landmarkGapM = landmarkError, rodGapM = rodError, candidateDemand = demand, exit = exit,
         ) else null
+        if (released != null && (held.separatedSince != null || !landmarkContact && !displayedRodContact)) {
+            val rod = geometry.rightLeverSpan(pose.copy(rightLever = 0f))
+            val gap = finger?.let { rod.distanceTo(it) } ?: rod.distanceTo(tip)
+            val since = held.separatedSince ?: sampleNs.also { held.separatedSince = it }
+            val exit = when {
+                !released.nearSupportedGrip || gap > HARD_SEPARATION_M -> BrakeExit.HARD_SEPARATION
+                released.nowNs - since >= RELEASED_CONTACT_HOLD_NS -> BrakeExit.GRACE_EXPIRED
+                else -> null
+            }
+            if (exit != null) return exit(gap, trace(gap, exit))
+            if (gap <= geometry.rightLeverInradius + BRAKE_BODY_DOCK_GAP_M) {
+                held.separatedSince = null
+                return reading(gap, BrakeContact.LEVER_BODY, demand, trace(gap))
+            }
+            return reading(gap, BrakeContact.ZERO_HOLD, 0f, trace(gap))
+        }
         if (landmarkContact) {
             held.separatedSince = null
             if (demand > 0f) held.supportCeiling = null
