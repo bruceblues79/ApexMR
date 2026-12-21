@@ -4,6 +4,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -20,9 +21,9 @@ class FistReleaseBrakeTest {
             (3 * support + index) / 4, index, rod.takeIf { contact },
             reachingLever = index < .52f && support - index > .12f, leastFingerCurl = minOf(index, support))
 
-    private inner class Ride(private val twoHands: Boolean = true, retainGripInWorkspace: Boolean = false,
-                             allowBrakeEntryExtension: Boolean = false) {
-        private val control = GripControl(geometry, captureBrake = true, preferLeftDirection = true,
+private inner class Ride(private val twoHands: Boolean = true, private val retainGripInWorkspace: Boolean = false,
+                             allowBrakeEntryExtension: Boolean = false, layout: MotoGeometry = geometry) {
+        private val control = GripControl(layout, captureBrake = true, preferLeftDirection = true,
             requireGripBeforeBrake = true, throttleTravel = ThrottleTravel.FREE_PRACTICE,
             relativeDirection = true, fistReleaseBrake = true, retainGripInWorkspace = retainGripInWorkspace,
             allowBrakeEntryExtension = allowBrakeEntryExtension)
@@ -118,6 +119,36 @@ class FistReleaseBrakeTest {
         assertEquals(.75f, ride.step(hand(.74f)).brake, .00001f)
     }
 
+    @Test fun loweredBrakeMovesTheContactBandWithoutMovingTheGripsOrChangingBrakeTravel() {
+        val lowered = MotoGeometry(BASE_GRIP_WIDTH, BrakeHeight.DROP_12.dropM)
+        val originalSpan = geometry.rightLeverSpan(pose)
+        val loweredSpan = lowered.rightLeverSpan(pose)
+        val originalCenter = (originalSpan.start + originalSpan.end) * .5f
+        val loweredCenter = (loweredSpan.start + loweredSpan.end) * .5f
+        val middle = MotoGeometry(BASE_GRIP_WIDTH, BrakeHeight.DROP_6.dropM).rightLeverSpan(pose)
+        assertEquals((originalSpan.start.y + loweredSpan.start.y) * .5f, middle.start.y, .00001f)
+        assertEquals((originalSpan.end.y + loweredSpan.end.y) * .5f, middle.end.y, .00001f)
+        assertEquals(.012f, originalCenter.y - loweredCenter.y, .00001f)
+        assertEquals(originalCenter.z, loweredCenter.z, .00001f)
+        for (side in listOf(Node.LEFT_GRIP, Node.RIGHT_GRIP, Node.LEFT_CONTACT))
+            assertEquals(geometry.position(side, pose), lowered.position(side, pose))
+        assertEquals(geometry.leverTravel, lowered.leverTravel, 0f)
+
+        val above = hand(.30f).copy(finger = originalCenter + Meters(y = .020f))
+        val originalRide = Ride()
+        val loweredRide = Ride(layout = lowered)
+        for (ride in listOf(originalRide, loweredRide)) ride.acquire()
+        assertEquals(HandState.LEVER, originalRide.step(above).right.state)
+        assertEquals(HandState.GRIP, loweredRide.step(above).right.state)
+        val atNewRod = above.copy(finger = checkNotNull(above.finger) - Meters(y = .012f))
+        val dock = loweredRide.step(atNewRod)
+        assertEquals(HandState.LEVER, dock.right.state)
+        assertEquals(0f, dock.brake, 0f)
+        assertEquals(0f, dock.throttle, 0f)
+        assertEquals(originalRide.step(above.copy(indexCurl = .48f)).brake,
+            loweredRide.step(atNewRod.copy(indexCurl = .48f)).brake, .00001f)
+    }
+
     @Test fun extendingAfterBentContactTakesUpSlackOnlyBeforeFirstPull() {
         val ride = Ride()
         ride.acquire()
@@ -147,10 +178,17 @@ class FistReleaseBrakeTest {
         val slippedTip = rod + Meters(y = .12f)
         val extended = hand(.20f).copy(finger = slippedTip, indexDistal = rod)
         assertEquals(HandState.GRIP, ride.step(extended.copy(indexDistal = slippedTip)).right.state)
-        assertEquals(HandState.LEVER, ride.step(hand(.64f)).right.state)
+        val docked = ride.step(hand(.64f))
+        assertEquals(HandState.LEVER, docked.right.state)
+        val tipGap = checkNotNull(docked.rightBrakeTrace?.tipToReleasedRodM)
+        assertEquals(checkNotNull(docked.rightBrakeTrace?.approachRodGapM), tipGap, .00001f)
+        assertTrue(tipGap < .003f)
+        assertEquals(null, docked.rightBrakeTrace?.distalToReleasedRodM)
         repeat(5) {
             val kept = ride.step(extended)
             assertEquals(BrakeContact.LEVER_BODY, kept.right.brakeContact)
+            assertTrue(checkNotNull(kept.rightBrakeTrace?.tipToReleasedRodM) in .115f.. .125f)
+            assertEquals(tipGap, checkNotNull(kept.rightBrakeTrace?.distalToReleasedRodM), .00001f)
             assertEquals(0f, kept.brake, 0f)
             assertEquals(0f, kept.throttle, 0f)
             assertEquals(.20f, checkNotNull(kept.rightBrakeTrace?.neutralCurl), .00001f)
@@ -311,6 +349,90 @@ class FistReleaseBrakeTest {
             assertEquals(route, 0f, gripped.throttle, 0f)
             val next = ride.step(hand(.91f, twist = .35f), reset = route == "reset")
             assertEquals(route, route == "near", next.throttle > 0f)
+        }
+    }
+
+    @Test fun closingAcrossTheRodAfterABrakeDoesNotStealTheGrip() {
+        for (applied in listOf(false, true)) for (closing in listOf(false, true)) {
+            val ride = Ride(retainGripInWorkspace = true, allowBrakeEntryExtension = true)
+            ride.acquire()
+            assertEquals(HandState.LEVER, ride.step(hand(.30f)).right.state)
+            assertEquals(applied, ride.step(hand(if (applied) .63f else .30f)).brake > 0f)
+            val away = hand(.54f).copy(finger = rod + Meters(y = .10f))
+            assertEquals(BrakeExit.HARD_SEPARATION, ride.step(away).rightBrakeTrace?.exit)
+            ride.step(away)
+
+            val crossing = ride.step(hand(if (closing) .62f else .55f))
+            val rejected = applied && closing
+            assertEquals(if (rejected) HandState.FREE else HandState.LEVER, crossing.right.state)
+            assertEquals(0f, crossing.brake, 0f)
+            assertEquals(!rejected, ride.step(hand(.79f)).brake > 0f)
+            val grip = ride.step(hand(.91f, twist = .23f))
+            assertEquals(HandState.GRIP, grip.right.state)
+            assertEquals(0f, grip.throttle, 0f)
+            if (rejected) {
+                assertEquals(ThrottleZeroEvent.BRAKE_REGRIP, grip.throttleZeroEvent)
+                assertTrue(ride.step(hand(.91f, twist = .35f)).throttle > 0f)
+            }
+        }
+    }
+
+    @Test fun cumulativeClosingAtTheRodDoesNotRedockAfterBraking() {
+        val samples = listOf(0L to .3931423f, 20L to .5730485f, 60L to .6057001f)
+        for (returning in listOf(false, true)) {
+            val entry = BrakeEntry(allowExtension = true)
+            for ((index, sample) in samples.withIndex()) {
+                val (millis, curl) = sample
+                val inside = index == samples.lastIndex
+                assertEquals(inside && !returning,
+                    entry.advance(millis * 1_000_000, inside, true, curl, true, false, returning))
+            }
+        }
+        val entry = BrakeEntry(allowExtension = true)
+        assertFalse(entry.advance(0L, false, true, .39f, true, false, true))
+        assertFalse(entry.advance(20_000_000L, false, true, .63f, true, false, true))
+        assertTrue(entry.advance(40_000_000L, true, true, .50f, true, false, true))
+    }
+
+    @Test fun swanReturnSweepsAndCleanRedocksUseTheSameRecordedInputs() {
+        val previous = System.getenv("APEX_BRAKE_RETURN_CAPTURE")?.let(::File)
+        val latest = System.getenv("APEX_BRAKE_ENDPOINT_CAPTURE")?.let(::File)
+        assumeTrue("Set both Swan observation CSV paths", previous != null && latest != null)
+        val cases = listOf(
+            Triple(checkNotNull(previous), 11364..11386, false),
+            Triple(checkNotNull(latest), 1833..1881, false),
+            Triple(latest, 1350..1410, true),
+            Triple(latest, 1570..1626, true),
+            Triple(latest, 2099..2120, true),
+        )
+        val captures = cases.map { it.first }.distinct().associateWith { file ->
+            val windows = cases.filter { it.first == file }.map { it.second }
+            file.bufferedReader().use { reader ->
+                val columns = reader.readLine().split(',')
+                reader.lineSequence().map { it.substringBefore(',').toInt() to it }
+                    .filter { (tick, _) -> windows.any { tick in it } }
+                    .associate { (tick, line) -> tick to columns.zip(line.split(',')).toMap() }
+            }
+        }
+        val contactLimit = geometry.rightLeverInradius + BRAKE_BODY_DOCK_GAP_M
+        for ((file, window, keep) in cases) {
+            for (protectReturn in listOf(false, true)) {
+                val entry = BrakeEntry(allowExtension = true)
+                var lastPublish: String? = null
+                val dock = window.drop(1).firstOrNull { tick ->
+                    val row = captures.getValue(file).getValue(tick)
+                    val pub = row.getValue("published_ns")
+                    if (pub == lastPublish) return@firstOrNull false
+                    lastPublish = pub
+                    entry.advance(row.getValue("received_ns").toLong(),
+                        row.getValue("brake_approach_rod_gap_m").toFloatOrNull()?.let { it <= contactLimit },
+                        row.getValue("right_rendered_grip_gap_m").toFloat() <= .065f,
+                        row.getValue("brake_index_curl").toFloat(), row.getValue("brake_support_curl").toFloat() >= .60f,
+                        row.getValue("right_state") == "GRIP", protectReturn)
+                }
+                val expected = window.first { captures.getValue(file).getValue(it)["brake_can_dock"] == "true" }
+                assertEquals("$window protectReturn=$protectReturn", expected.takeIf { keep || !protectReturn }, dock)
+            }
         }
     }
 

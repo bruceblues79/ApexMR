@@ -7,6 +7,14 @@ internal data class Segment(val start: Meters, val end: Meters) {
 
     fun distanceTo(other: Segment): Float = closestContact(other).distance
 
+    fun distanceTo(point: Meters): Float {
+        val axis = end - start
+        val size = axis.dot(axis)
+        val offset = point - start
+        val fraction = if (size > 0f) (offset.dot(axis) / size).coerceIn(0f, 1f) else 0f
+        return (offset - axis * fraction).length()
+    }
+
     fun closestContact(other: Segment): Contact {
         val a = end - start
         val b = other.end - other.start

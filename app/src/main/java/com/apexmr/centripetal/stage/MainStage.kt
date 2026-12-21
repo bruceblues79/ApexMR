@@ -29,6 +29,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.apexmr.centripetal.R
 import com.apexmr.centripetal.practice.BASE_GRIP_WIDTH
+import com.apexmr.centripetal.practice.BrakeHeight
 import com.apexmr.centripetal.practice.BenchMode
 import com.apexmr.centripetal.practice.HAND_PERMISSION
 import com.apexmr.centripetal.practice.HandTrackingSystem
@@ -96,6 +97,13 @@ private fun WelcomeStage(onEnter: () -> Unit) {
     )
 }
 
+private enum class Trial(val brakeHeight: BrakeHeight? = null) {
+    LOW_SPEED, PRACTICE_6(BrakeHeight.DROP_6), PRACTICE_12(BrakeHeight.DROP_12);
+
+    fun start(model: MotoViewModel) =
+        if (brakeHeight == null) model.startLowSpeed() else model.startFreePractice(brakeHeight)
+}
+
 @Composable
 private fun PracticeStage(debugReplay: DebugRideRequest?, onExit: () -> Unit) {
     val context = LocalContext.current
@@ -111,23 +119,22 @@ private fun PracticeStage(debugReplay: DebugRideRequest?, onExit: () -> Unit) {
     var mountError by remember { mutableStateOf<String?>(null) }
     var rideError by remember { mutableStateOf<String?>(null) }
     var permissionDenied by remember { mutableStateOf(false) }
-    var pendingRide by remember { mutableStateOf<Boolean?>(null) }
+    var pendingRide by remember { mutableStateOf<Trial?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         permissionDenied = !it
-        if (it) when (pendingRide) {
-            true -> rideError = model.startFreePractice()
-            false -> rideError = model.startLowSpeed()
-            null -> model.setMode(BenchMode.LIVE)
+        if (it) {
+            val trial = pendingRide
+            if (trial == null) model.setMode(BenchMode.LIVE) else rideError = trial.start(model)
         }
         pendingRide = null
     }
-    fun startLiveRide(fullLoop: Boolean) {
+    fun startLiveRide(trial: Trial) {
         if (context.checkSelfPermission(HAND_PERMISSION) == PackageManager.PERMISSION_GRANTED) {
             permissionDenied = false
-            rideError = if (fullLoop) model.startFreePractice() else model.startLowSpeed()
+            rideError = trial.start(model)
         } else {
-            pendingRide = fullLoop
+            pendingRide = trial
             permission.launch(HAND_PERMISSION)
         }
     }
@@ -197,7 +204,9 @@ private fun PracticeStage(debugReplay: DebugRideRequest?, onExit: () -> Unit) {
                     val active = ride
                     if (active != null) {
                         Text(active.replay?.let { "Replay · ${it.title}" } ?:
-                            if (active.fullLoop) "Rejoin Loop · Free practice" else "T1 · Low-speed trial")
+                            if (active.fullLoop) "Rejoin Loop · Free practice" +
+                                (active.brakeHeight?.let { " · Brake −${it.dropMm} mm" } ?: "")
+                            else "T1 · Low-speed trial")
                         Text(when {
                             active.resetting -> "Resetting"
                             active.phase == RidePhase.CRASHED -> "Stopped after crash"
@@ -280,13 +289,16 @@ private fun PracticeStage(debugReplay: DebugRideRequest?, onExit: () -> Unit) {
                                 if (status.awaitingZero) "   Return wrist to zero" else "")
                         }
                         if (permissionDenied) Text("Hand tracking permission was denied")
+                        Text("Free practice · Right brake height")
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Button(enabled = status.width == BASE_GRIP_WIDTH, onClick = { startLiveRide(true) }) {
-                                Text("Start free practice")
+                            for (trial in listOf(Trial.PRACTICE_6, Trial.PRACTICE_12)) {
+                                Button(enabled = status.width == BASE_GRIP_WIDTH, onClick = { startLiveRide(trial) }) {
+                                    Text("Start −${checkNotNull(trial.brakeHeight).dropMm} mm")
+                                }
                             }
-                            Button(enabled = status.width == BASE_GRIP_WIDTH, onClick = { startLiveRide(false) }) {
-                                Text("Start low-speed trial")
-                            }
+                        }
+                        Button(enabled = status.width == BASE_GRIP_WIDTH, onClick = { startLiveRide(Trial.LOW_SPEED) }) {
+                            Text("Start low-speed trial")
                         }
                         Text("T1 · Scripted ride")
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

@@ -49,7 +49,7 @@ internal data class MotoPose(
     val rightLever: Float = 0f,
 )
 
-internal enum class PartColor { BODY, FRAME, WHEEL, LEFT, RIGHT, RIGHT_BRAKE, ANCHOR }
+internal enum class PartColor { BODY, FRAME, WHEEL, LEFT, RIGHT, RIGHT_BRAKE }
 internal data class Part(
     val size: Meters,
     val offset: Meters = Meters(),
@@ -58,7 +58,13 @@ internal data class Part(
     val pitch: Float = 0f,
 )
 
-internal class MotoGeometry(val gripWidth: Float) {
+internal enum class BrakeHeight(val dropMm: Int) {
+    DROP_6(6), DROP_12(12);
+
+    val dropM get() = dropMm / 1000f
+}
+
+internal class MotoGeometry(val gripWidth: Float, val rightBrakeDropM: Float = 0f) {
     val rollLimit = 0.65f
     val steerLimit = 0.52f
     val leverTravel = 0.32f
@@ -69,8 +75,8 @@ internal class MotoGeometry(val gripWidth: Float) {
     private val halfWidth = gripWidth / 2f
     private val barY = -0.02f
     private val pitchAxis = Meters(x = 1f)
-    private val rightLeverPart = leverPart(Node.RIGHT_CONTACT).copy(color = PartColor.RIGHT_BRAKE)
-    val rightLeverInradius get() = minOf(rightLeverPart.size.y, rightLeverPart.size.z) * 0.5f
+    private val leverSpanM = 0.16f
+    val rightLeverInradius = 0.0125f
     // Neutral joint frames expressed in bike axes: +X right, +Y up, -Z forward.
     fun framePitch(node: Node?): Float = when (node) {
         Node.STEER -> 0.40f
@@ -96,7 +102,7 @@ internal class MotoGeometry(val gripWidth: Float) {
         Node.LEFT_GRIP -> Meters(-halfWidth, barY, 0.11f)
         Node.RIGHT_GRIP -> Meters(halfWidth, barY, 0.11f)
         Node.LEFT_LEVER -> Meters(-halfWidth + 0.065f, barY, 0.055f)
-        Node.RIGHT_LEVER -> Meters(halfWidth - 0.065f, barY, 0.055f)
+        Node.RIGHT_LEVER -> Meters(halfWidth - 0.065f, barY - rightBrakeDropM, 0.055f)
         Node.LEFT_CONTACT -> Meters(-0.075f, 0f, -0.012f)
         Node.RIGHT_CONTACT -> Meters(0.075f, 0f, -0.012f)
     }
@@ -137,15 +143,17 @@ internal class MotoGeometry(val gripWidth: Float) {
 
     fun rightLeverSpan(pose: MotoPose): Segment {
         val node = Node.RIGHT_LEVER
-        val center = position(node, pose, partLocalOffset(node, rightLeverPart))
-        val halfSpan = direction(node, Meters(x = rightLeverPart.size.x * 0.5f), pose)
+        val center = position(node, pose, leverCenter(Node.RIGHT_CONTACT).rotated(pitchAxis, -framePitch(node)))
+        val halfSpan = direction(node, Meters(x = leverSpanM * 0.5f), pose)
         return Segment(center - halfSpan, center + halfSpan)
     }
 
     fun partLocalOffset(node: Node, part: Part) = part.offset.rotated(pitchAxis, -framePitch(node))
 
-    private fun leverPart(contact: Node) =
-        Part(Meters(0.16f, 0.026f, 0.025f), offset(contact) * 0.84f, PartColor.BODY)
+    private fun leverCenter(contact: Node) = offset(contact) * 0.84f
+
+    private fun leverPart(contact: Node, color: PartColor) =
+        Part(Meters(leverSpanM, 0.014f, 0.014f), leverCenter(contact), color)
 
     fun parts(node: Node): List<Part> = when (node) {
         Node.BIKE -> listOf(Part(Meters(0.96f, 0.025f, 1.9f), Meters(y = -0.0125f)))
@@ -162,9 +170,8 @@ internal class MotoGeometry(val gripWidth: Float) {
             color = PartColor.WHEEL, wheel = true))
         Node.LEFT_GRIP, Node.RIGHT_GRIP -> listOf(Part(Meters(0.13f, 0.052f, 0.052f),
             color = if (node == Node.LEFT_GRIP) PartColor.LEFT else PartColor.RIGHT))
-        Node.LEFT_LEVER -> listOf(leverPart(Node.LEFT_CONTACT))
-        Node.RIGHT_LEVER -> listOf(rightLeverPart)
-        Node.LEFT_CONTACT, Node.RIGHT_CONTACT ->
-            listOf(Part(Meters(0.03f, 0.03f, 0.03f), color = PartColor.ANCHOR))
+        Node.LEFT_LEVER -> listOf(leverPart(Node.LEFT_CONTACT, PartColor.BODY))
+        Node.RIGHT_LEVER -> listOf(leverPart(Node.RIGHT_CONTACT, PartColor.RIGHT_BRAKE))
+        Node.LEFT_CONTACT, Node.RIGHT_CONTACT -> emptyList()
     }
 }
