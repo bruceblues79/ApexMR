@@ -105,7 +105,10 @@ internal data class BenchOutput(
     val leftGripTrace: GripRetentionTrace? = null,
     val leftRenderedGripGap: Float? = null,
     val rightRenderedGripGap: Float? = null,
-)
+    val brakeHoldUntilNs: Long? = null,
+) {
+    fun brakeHoldExpired(nowNs: Long) = brakeHoldUntilNs?.let { nowNs >= it } == true
+}
 
 internal class GripControl(
     private val geometry: MotoGeometry, initial: MotoPose = MotoPose(), private val captureBrake: Boolean = false,
@@ -318,7 +321,7 @@ internal class GripControl(
             GripAuthority.entries[actualDirectionMask], reacquisitionPose,
             throttle.event, throttle.zero, gripTrace,
             renderedGripGap(HandSide.LEFT, fresh?.left, displayedBrakePose),
-            rightRenderedGap)
+            rightRenderedGap, brakeReading?.holdUntilNs)
         return output
     }
 

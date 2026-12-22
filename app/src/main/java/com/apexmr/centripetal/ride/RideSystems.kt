@@ -93,22 +93,29 @@ internal class MountedRide(private val content: SpatialViewContent, private val 
     fun pauseHeadTrace() { session.headTrace?.stop() }
 
     fun close() {
+        var failure: Exception? = null
+        fun cleanup(action: () -> Unit) {
+            try {
+                action()
+            } catch (error: Exception) {
+                failure?.addSuppressed(error) ?: run { failure = error }
+            }
+        }
         synchronized(session) {
             session.active = false
-            pauseHeadTrace()
-            if (session.replay == null) session.saveEvidence()
+            cleanup(::pauseHeadTrace)
+            if (session.replay == null) cleanup { session.saveEvidence() }
         }
         val rig = session.rig
         if (rig.placement.valid) {
-            rig.placement.components.remove(RideSession::class.java)
-            if (session.layout !== rig.geometry) rig.placeRightBrake(rig.geometry)
+            rig.session.reclaimDisplay()
+            if (session.layout !== rig.geometry) cleanup { rig.placeRightBrake(rig.geometry) }
+            cleanup { rig.placement.components.remove(RideSession::class.java) }
         }
-        try {
-            content.removeEntity(session.world)
-        } finally {
-            session.world.destroy()
-            session.status.value = null
-        }
+        cleanup { content.removeEntity(session.world) }
+        cleanup { session.world.destroy() }
+        session.status.value = null
+        failure?.let { throw it }
     }
 }
 

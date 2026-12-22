@@ -51,7 +51,7 @@ internal class RightBrake(private val geometry: MotoGeometry) {
         var supportCeiling: Float?, var separatedSince: Long? = null, var hasAppliedBrake: Boolean = false)
 
     internal data class Reading(val gap: Float?, val contact: BrakeContact? = null,
-        val demand: Float = 0f, val trace: BrakeTrace? = null)
+        val demand: Float = 0f, val trace: BrakeTrace? = null, val holdUntilNs: Long? = null)
 
     internal data class Released(val nowNs: Long, val nearSupportedGrip: Boolean)
 
@@ -86,9 +86,10 @@ internal class RightBrake(private val geometry: MotoGeometry) {
             val rod = geometry.rightLeverSpan(pose.copy(rightLever = 0f))
             val gap = finger?.let { rod.distanceTo(it) } ?: rod.distanceTo(tip)
             val since = held.separatedSince ?: sampleNs.also { held.separatedSince = it }
+            val holdUntil = since + RELEASED_CONTACT_HOLD_NS
             val exit = when {
                 !released.nearSupportedGrip || gap > HARD_SEPARATION_M -> BrakeExit.HARD_SEPARATION
-                released.nowNs - since >= RELEASED_CONTACT_HOLD_NS -> BrakeExit.GRACE_EXPIRED
+                released.nowNs >= holdUntil -> BrakeExit.GRACE_EXPIRED
                 else -> null
             }
             if (exit != null) return exit(gap, trace(gap, exit))
@@ -96,7 +97,7 @@ internal class RightBrake(private val geometry: MotoGeometry) {
                 held.separatedSince = null
                 return reading(gap, BrakeContact.LEVER_BODY, demand, trace(gap))
             }
-            return reading(gap, BrakeContact.ZERO_HOLD, 0f, trace(gap))
+            return Reading(gap, BrakeContact.ZERO_HOLD, trace = trace(gap), holdUntilNs = holdUntil)
         }
         if (landmarkContact) {
             held.separatedSince = null

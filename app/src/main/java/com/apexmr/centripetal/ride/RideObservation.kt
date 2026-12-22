@@ -75,7 +75,9 @@ internal class ObservedGrip(
         }
         val fresh = frame != null && frame.receivedNs > window.openedNs &&
             now - frame.receivedNs in 0..GRIP_SAMPLE_MAX_AGE_NS
-        lastSample?.let { if (lastFrame === frame && lastFresh == fresh) return it }
+        lastSample?.let {
+            if (lastFrame === frame && lastFresh == fresh && !it.output.brakeHoldExpired(now)) return it
+        }
         val input = frame?.takeIf { fresh && window.driving }
         if (input?.left?.isOpen() == true) needLeftRelease = false
         if (input?.right?.isOpen() == true) needRightRelease = false
@@ -159,7 +161,8 @@ internal fun qualifyObservedInput(sample: ControlSample?, now: Long, window: Obs
     if (reject != null) return ObservedInput(directionReason = reject)
     val out = checkNotNull(sample).output
     val left = out.left
-    val right = out.right
+    val right = if (out.brakeHoldExpired(now))
+        HandDecision(HandState.FREE, HandReason.LEVER_OFF_TRACK) else out.right
     val direction = left.state == HandState.GRIP || right.state == HandState.GRIP
     val directionReason = when {
         direction -> ObservationReason.OK
