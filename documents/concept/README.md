@@ -6,7 +6,7 @@
 
 美术讨论见 [与风共舞，贴地飞行 · 车辆与驾驶显示文字提案](phantom-e1-art-direction.md)：基于最新驾驶规则展开车身、电驱结构、车载仪表与头盔 HUD。当前为待讨论的美术方向，不改变已确认玩法，也不代表视觉或实机验收。
 
-可编辑资产见[整车造型源图](phantom-e1-art-concept-v05.svg)和[材质源文件与蒙版](material-refinement/README.md)。按[资产制作计划](phantom-e1-asset-production-plan.md)，下一阶段是零部件尺寸与拆分规划；尚未启动模型供应。
+可编辑资产见[整车造型源图](phantom-e1-art-concept-v05.svg)和[材质源文件与蒙版](material-refinement/README.md)。[阶段三尺寸与拆分交接](stage03-dimensions-and-parts/README.md)已列出可用于装配的硬点、部件和待测净空；[资产制作计划](phantom-e1-asset-production-plan.md)中的模型供应尚未启动。
 
 开发先按 [Phase 02 白模验证计划](../plan/centripetal-phase-02-whitebox-plan.md)验证车辆结构、控制与加载，再进入正式资产制作。
 
