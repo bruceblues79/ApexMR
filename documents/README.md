@@ -1,6 +1,6 @@
 # 项目文档入口
 
-整理日期：2026-12-13。本入口索引概念、自由练习场设计和已验收的工程基线。
+本入口索引概念、自由练习场设计和已验收的工程基线。
 
 当前先做 **自由练习**。先看 [01 号试车场 · 回线环](concept/phantom-e1-practice-circuit.md)及[俯视图](concept/phantom-e1-practice-circuit.svg)。其中五条驾驶规则优先于 v1.7 主稿和旧机制图的冲突内容；主稿仍供查阅其余背景和原有约束。
 
@@ -9,6 +9,7 @@
 | 文件 | 用途与状态 |
 | --- | --- |
 | [concept/README.md](concept/README.md) | 概念材料的简短导航 |
+| [车辆三视图 v03](concept/threeview-retouch-v03/README.md) | 已认可的多视外观参考；尺寸和拆分另行规划 |
 | [概念主稿](concept/phantom-e1-concept-design.md) | v1.7；总体设计、4.6 环境坐标与相对运动、后续机制 |
 | [开发风险与验证任务](concept/phantom-e1-risk-discussion.md) | v1.7 待解问题与验证方法；首轮场地验收以试车场方案为准 |
 | [握点几何方案](concept/phantom-e1-grip-geometry-proposal.md) | 控把机制专项解释；获取/维持方向已确认，算法待验 |
