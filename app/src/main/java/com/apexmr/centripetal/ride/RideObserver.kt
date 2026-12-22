@@ -1,6 +1,7 @@
 package com.apexmr.centripetal.ride
 
 import android.util.Log
+import com.apexmr.centripetal.practice.BASE_GRIP_WIDTH
 import com.apexmr.centripetal.practice.HandInput
 import com.apexmr.centripetal.practice.HandFrame
 import com.apexmr.centripetal.practice.MotoGeometry
@@ -21,10 +22,13 @@ internal class RideObserver(
         ObservationMode.FAULTS -> FaultFixture()
     }
     private val liveFreePractice = fullLoop && replay == null
+    private val rightBrakeDropM = geometry.rightBrakeDropM
+    private val live64cm = liveFreePractice && mode == ObservationMode.LIVE && geometry.gripWidth == BASE_GRIP_WIDTH
     private val control = ObservedGrip(geometry, requireOpenOnEntry = replay == null,
         captureBrake = liveFreePractice, preferLeftDirection = liveFreePractice, requireGripBeforeBrake = liveFreePractice,
         recenterThrottleOnRelease = liveFreePractice, relativeDirection = liveFreePractice,
         fistReleaseBrake = liveFreePractice,
+        retainGripInWorkspace = live64cm, allowBrakeEntryExtension = live64cm,
         throttleTravel = if (liveFreePractice) ThrottleTravel.FREE_PRACTICE else ThrottleTravel.STANDARD)
     private val rows = ArrayList<String>()
     private val prefix = "observe-${mode.name.lowercase()}-${replay?.name?.lowercase() ?:
@@ -139,7 +143,8 @@ internal class RideObserver(
             solved?.x, solved?.y, solved?.z, displayed?.x, displayed?.y, displayed?.z,
             grip?.singleFitGapM, left?.leastFingerCurl, handFrame?.right?.leastFingerCurl,
             out?.leftRenderedGripGap, out?.rightRenderedGripGap,
-            out?.pose?.roll, out?.pose?.steer, lastDisplayedPose?.roll, lastDisplayedPose?.steer)
+            out?.pose?.roll, out?.pose?.steer, lastDisplayedPose?.roll, lastDisplayedPose?.steer,
+            b?.tipToReleasedRodM, b?.distalToReleasedRodM, rightBrakeDropM)
             .joinToString(",") { it?.toString() ?: "" }
     }
 
@@ -154,7 +159,8 @@ internal class RideObserver(
             "brake_support_curl,brake_split_reach,left_solved_grip_x_m,left_solved_grip_y_m,left_solved_grip_z_m," +
             "left_rendered_grip_x_m,left_rendered_grip_y_m,left_rendered_grip_z_m,left_single_fit_gap_m," +
             "left_least_finger_curl,right_least_finger_curl,left_rendered_grip_gap_m,right_rendered_grip_gap_m," +
-            "command_roll_rad,command_steer_rad,displayed_roll_rad,displayed_steer_rad"
+            "command_roll_rad,command_steer_rad,displayed_roll_rad,displayed_steer_rad," +
+            "brake_tip_to_released_rod_m,brake_distal_to_released_rod_m,brake_lever_drop_m"
         const val HEAD_TRACE_MAX_AGE_NS = 80_000_000L
         const val STEERING_HEADER = "head_state,head_received_ns,head_age_ns,head_yaw_rad,head_x_m,head_y_m," +
             "head_z_m,head_qx,head_qy,head_qz,head_qw,left_palm_x_m,left_palm_y_m,left_palm_z_m," +

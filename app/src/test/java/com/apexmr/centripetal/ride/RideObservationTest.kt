@@ -1,17 +1,21 @@
 package com.apexmr.centripetal.ride
 
 import com.apexmr.centripetal.practice.BASE_GRIP_WIDTH
+import com.apexmr.centripetal.practice.BrakeContact
 import com.apexmr.centripetal.practice.BenchTrace
 import com.apexmr.centripetal.practice.GRIP_SAMPLE_MAX_AGE_NS
 import com.apexmr.centripetal.practice.HandFrame
 import com.apexmr.centripetal.practice.HandInput
 import com.apexmr.centripetal.practice.HandReason
 import com.apexmr.centripetal.practice.HandSide
+import com.apexmr.centripetal.practice.HandState
 import com.apexmr.centripetal.practice.Meters
 import com.apexmr.centripetal.practice.MotoGeometry
 import com.apexmr.centripetal.practice.MotoPose
+import com.apexmr.centripetal.practice.Node
 import com.apexmr.centripetal.practice.ThrottleTravel
 import com.apexmr.centripetal.practice.ThrottleZeroEvent
+import com.apexmr.centripetal.practice.leverContact
 import org.junit.Assert.*
 import org.junit.Test
 import kotlin.math.cos
@@ -113,6 +117,49 @@ class RideObservationTest {
         assertEquals(ObservationReason.OK, qualifyObservedInput(sample, end, row.window).throttleReason)
         assertNeutral(ObservationReason.STALE, qualifyObservedInput(sample.copy(publishedNs = end),
             end + 1, row.window))
+    }
+
+    @Test fun zeroBrakeHoldExpiresEvenIfTheLastHandFrameIsStillFresh() {
+        val geometry = MotoGeometry(BASE_GRIP_WIDTH)
+        val pose = MotoPose()
+        val rod = geometry.leverContact(HandSide.RIGHT, pose, 0f)
+        fun hand(side: HandSide, index: Float, finger: Meters?) = HandInput(
+            geometry.position(if (side == HandSide.LEFT) Node.LEFT_GRIP else Node.RIGHT_GRIP, pose),
+            Meters(y = 1f), (3 * .94f + index) / 4, index, finger, leastFingerCurl = index,
+        )
+        fun frame(ms: Long, index: Float, finger: Meters) = (ms * 1_000_000L).let { ns ->
+            HandFrame(ns, ns, hand(HandSide.LEFT, .94f, null), hand(HandSide.RIGHT, index, finger))
+        }
+        val grip = ObservedGrip(geometry, preferLeftDirection = true, requireGripBeforeBrake = true,
+            recenterThrottleOnRelease = true, relativeDirection = true, fistReleaseBrake = true,
+            retainGripInWorkspace = true)
+        val window = ObservationWindow(1, 0, 0, true)
+        fun publish(frame: HandFrame, now: Long = frame.receivedNs) =
+            grip.publish(frame, now, window, displayedBrakePose = pose)
+
+        publish(frame(10, .94f, rod + Meters(y = .10f)))
+        assertEquals(HandState.LEVER, publish(frame(20, .35f, rod)).output.right.state)
+        assertTrue(publish(frame(30, .70f, rod)).output.brake > 0f)
+        assertEquals(0f, publish(frame(40, .38f, rod)).output.brake, 0f)
+        val offRod = rod + Meters(y = .055f)
+        publish(frame(50, .52f, offRod))
+        publish(frame(98, .52f, offRod))
+        val last = frame(146, .52f, offRod)
+        val held = publish(last)
+        assertEquals(BrakeContact.ZERO_HOLD, held.output.right.brakeContact)
+        val deadline = 150_000_000L
+        assertSame(held, publish(last, deadline - 1))
+        assertEquals(ObservationReason.OK, qualifyObservedInput(held, deadline - 1, window).brakeReason)
+        val expired = qualifyObservedInput(held, deadline, window)
+        assertEquals(ObservationReason.NOT_ON_BRAKE, expired.brakeReason)
+        assertEquals(0.0, expired.brake, 0.0)
+        assertEquals(0.0, expired.throttle, 0.0)
+        assertTrue(expired.direction)
+        assertEquals(HandState.FREE, publish(last, deadline).output.right.state)
+        val returned = publish(frame(160, .94f, offRod)).output
+        assertEquals(HandState.GRIP, returned.right.state)
+        assertEquals(ThrottleZeroEvent.BRAKE_REGRIP, returned.throttleZeroEvent)
+        assertEquals(0f, returned.throttle, 0f)
     }
 
     @Test fun parkedRegripUsesVisiblePoseOnFirstAcquisitionWithoutOverridingHeldSteering() {

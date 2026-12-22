@@ -6,6 +6,7 @@ private const val CURL_FULL_LIMIT = 0.97f
 private const val CONTACT_TOLERANCE_M = 0.045f
 private const val HARD_SEPARATION_M = 0.065f
 private const val CONTACT_GRACE_NS = 40_000_000L
+private const val RELEASED_CONTACT_HOLD_NS = 100_000_000L
 
 internal enum class BrakeCurve {
     LINEAR, FIST_RELEASE;
@@ -41,28 +42,21 @@ internal data class BrakeTrace(
     val capturedByPull: Boolean? = null,
     val supportCurl: Float? = null,
     val splitReach: Boolean? = null,
+    val tipToReleasedRodM: Float? = null,
+    val distalToReleasedRodM: Float? = null,
 )
 
 internal class RightBrake(private val geometry: MotoGeometry) {
-    private data class Dock(var neutral: Float, val contactFraction: Float, val curve: BrakeCurve,
+    internal data class Dock(var neutral: Float, val contactFraction: Float, val curve: BrakeCurve,
         var supportCeiling: Float?, var separatedSince: Long? = null, var hasAppliedBrake: Boolean = false)
 
-    internal data class Reading(val decision: HandDecision, val demand: Float = 0f, val trace: BrakeTrace? = null)
+    internal data class Reading(val gap: Float?, val contact: BrakeContact? = null,
+        val demand: Float = 0f, val trace: BrakeTrace? = null, val holdUntilNs: Long? = null)
 
-    private var dock: Dock? = null
-    val isDocked get() = dock != null
+    internal data class Released(val nowNs: Long, val nearSupportedGrip: Boolean)
 
-    fun attach(neutral: Float, contactFraction: Float, supportCeiling: Float? = null, curve: BrakeCurve = BrakeCurve.LINEAR) {
-        check(dock == null)
-        dock = Dock(neutral, contactFraction, curve, supportCeiling)
-    }
-
-    fun detach() {
-        dock = null
-    }
-
-    fun follow(hand: HandInput, pose: MotoPose, sampleNs: Long, capture: Boolean = false): Reading {
-        val held = checkNotNull(dock)
+    fun follow(held: Dock, hand: HandInput, pose: MotoPose, sampleNs: Long, capture: Boolean = false,
+               released: Released? = null): Reading {
         val tip = hand.finger ?: return exit(null, if (capture) BrakeTrace(
             contactFraction = held.contactFraction, neutralCurl = held.neutral, exit = BrakeExit.FINGER_UNAVAILABLE,
         ) else null)
@@ -84,22 +78,35 @@ internal class RightBrake(private val geometry: MotoGeometry) {
         if (beforeFirstPull && (landmarkContact || displayedRodContact))
             held.neutral = minOf(held.neutral, hand.indexCurl)
         val demand = held.curve.demand(held.neutral, hand.indexCurl)
-        fun applied(value: Float): Float {
-            if (value > 0f) held.hasAppliedBrake = true
-            return value
-        }
         fun trace(rodError: Float? = null, exit: BrakeExit? = null) = if (capture) BrakeTrace(
             contactFraction = held.contactFraction, neutralCurl = held.neutral,
             landmarkGapM = landmarkError, rodGapM = rodError, candidateDemand = demand, exit = exit,
         ) else null
+        if (released != null && (held.separatedSince != null || !landmarkContact && !displayedRodContact)) {
+            val rod = geometry.rightLeverSpan(pose.copy(rightLever = 0f))
+            val gap = finger?.let { rod.distanceTo(it) } ?: rod.distanceTo(tip)
+            val since = held.separatedSince ?: sampleNs.also { held.separatedSince = it }
+            val holdUntil = since + RELEASED_CONTACT_HOLD_NS
+            val exit = when {
+                !released.nearSupportedGrip || gap > HARD_SEPARATION_M -> BrakeExit.HARD_SEPARATION
+                released.nowNs >= holdUntil -> BrakeExit.GRACE_EXPIRED
+                else -> null
+            }
+            if (exit != null) return exit(gap, trace(gap, exit))
+            if (gap <= geometry.rightLeverInradius + BRAKE_BODY_DOCK_GAP_M) {
+                held.separatedSince = null
+                return reading(gap, BrakeContact.LEVER_BODY, demand, trace(gap))
+            }
+            return Reading(gap, BrakeContact.ZERO_HOLD, trace = trace(gap), holdUntilNs = holdUntil)
+        }
         if (landmarkContact) {
             held.separatedSince = null
             if (demand > 0f) held.supportCeiling = null
-            return reading(landmarkError, BrakeContact.LANDMARK, applied(demand), trace())
+            return reading(landmarkError, BrakeContact.LANDMARK, demand, trace())
         }
         if (displayedRodContact) {
             held.separatedSince = null
-            return reading(checkNotNull(displayedRodError), BrakeContact.LEVER_BODY, applied(demand), trace(displayedRodError))
+            return reading(checkNotNull(displayedRodError), BrakeContact.LEVER_BODY, demand, trace(displayedRodError))
         }
         val rodError = if (demand > 0f && finger != null) {
             val rendered = geometry.rightLeverSpan(pose.copy(rightLever = demand * geometry.leverTravel))
@@ -109,27 +116,22 @@ internal class RightBrake(private val geometry: MotoGeometry) {
         if (rodError != null && rodError <= CONTACT_TOLERANCE_M + geometry.rightLeverInradius) {
             held.separatedSince = null
             held.supportCeiling = null
-            return reading(rodError, BrakeContact.LEVER_BODY, applied(demand), trace(rodError))
+            return reading(rodError, BrakeContact.LEVER_BODY, demand, trace(rodError))
         }
         val error = minOf(landmarkError, rodError ?: landmarkError)
         if (error <= HARD_SEPARATION_M) {
             val since = held.separatedSince ?: sampleNs.also { held.separatedSince = it }
             if (sampleNs - since < CONTACT_GRACE_NS)
                 return reading(error, BrakeContact.GRACE,
-                    applied(if (held.supportCeiling == null) demand else 0f), trace(rodError ?: displayedRodError))
+                    if (held.supportCeiling == null) demand else 0f, trace(rodError ?: displayedRodError))
         }
         val reason = if (error > HARD_SEPARATION_M) BrakeExit.HARD_SEPARATION else BrakeExit.GRACE_EXPIRED
         return exit(error, trace(rodError ?: displayedRodError, reason))
     }
 
-    private fun reading(error: Float, contact: BrakeContact, demand: Float, trace: BrakeTrace?) = Reading(
-        HandDecision(HandState.LEVER, if (demand > 0f) HandReason.SQUEEZING else HandReason.DOCKED, error, contact),
-        demand,
-        trace,
-    )
+    private fun reading(error: Float, contact: BrakeContact, demand: Float, trace: BrakeTrace?) =
+        Reading(error, contact, demand, trace)
 
-    private fun exit(error: Float?, trace: BrakeTrace?): Reading {
-        detach()
-        return Reading(HandDecision(HandState.FREE, HandReason.LEVER_OFF_TRACK, error), trace = trace)
-    }
+    private fun exit(error: Float?, trace: BrakeTrace?) =
+        Reading(error, trace = trace)
 }

@@ -96,12 +96,14 @@ internal class MotoViewModel(private val repository: MotoRepository, private val
     }
 
     fun startLowSpeed() = startRide(null, ObservationMode.LIVE)
-    fun startFreePractice() = startRide(null, ObservationMode.LIVE, fullLoop = true)
+    fun startFreePractice(brakeHeight: BrakeHeight) =
+        startRide(null, ObservationMode.LIVE, fullLoop = true, brakeHeight = brakeHeight)
 
     fun requestRideReset() { ride?.requestReset() }
 
     fun startRide(replay: RideReplay?, observation: ObservationMode? = null,
-                  fullLoop: Boolean = replay?.fullLoop == true): String? {
+                  fullLoop: Boolean = replay?.fullLoop == true,
+                  brakeHeight: BrakeHeight = BrakeHeight.DROP_12): String? {
         val host = content ?: return "Practice scene unavailable"
         val rig = mounted?.rig ?: return "Motorcycle unavailable"
         if (replay == null && rig.geometry.gripWidth != BASE_GRIP_WIDTH) return "Select the 64 cm rig first"
@@ -109,7 +111,7 @@ internal class MotoViewModel(private val repository: MotoRepository, private val
         return try {
             rig.recording.stop()
             rig.requestRecordingToggle.set(false)
-            ride = rideRepository.mount(host, rig, replay, ridePresentation, observation, fullLoop)
+            ride = rideRepository.mount(host, rig, replay, ridePresentation, observation, fullLoop, brakeHeight)
             rig.requestMode.set(BenchMode.RIG_REPLAY)
             controls?.transform()?.position = Vector3(.87f, 1.48f, -1.50f)
             null
@@ -183,6 +185,10 @@ internal fun MotoRig.applyPose(pose: MotoPose) {
             nodes.getValue(node).transform().quaternion = geometry.rotation(node, pose)
         }
     }
+
+internal fun MotoRig.placeRightBrake(layout: MotoGeometry) {
+    nodes.getValue(Node.RIGHT_LEVER).transform().position = layout.localOffset(Node.RIGHT_LEVER).vector()
+}
 
 internal fun MotoRig.markGrip(side: HandSide, held: Boolean) {
         val color = if (side == HandSide.LEFT) PartColor.LEFT else PartColor.RIGHT
@@ -369,5 +375,4 @@ private fun PartColor.rgba() = when (this) {
     PartColor.WHEEL -> Color4(0.10f, 0.12f, 0.14f, 1f)
     PartColor.LEFT -> Color4(0.20f, 0.59f, 0.95f, 1f)
     PartColor.RIGHT -> Color4(0.99f, 0.54f, 0.18f, 1f)
-    PartColor.ANCHOR -> Color4(0.80f, 0.95f, 0.27f, 1f)
 }

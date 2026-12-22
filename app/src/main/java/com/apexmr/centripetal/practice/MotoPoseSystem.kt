@@ -40,6 +40,28 @@ internal data class PresentFrame(
     val generation: Long = -1L,
 )
 
+internal class BenchDisplay {
+    var pose = MotoPose()
+        private set
+    private var left = false
+    private var right = HandState.FREE
+    var restorePending = false
+        private set
+
+    fun invalidate() { restorePending = true }
+
+    fun apply(next: MotoPose, holdLeft: Boolean, rightState: HandState,
+              setPose: (MotoPose) -> Unit, setLeft: (Boolean) -> Unit, setRight: (HandState) -> Unit) {
+        if (restorePending || pose != next) setPose(next)
+        if (restorePending || left != holdLeft) setLeft(holdLeft)
+        if (restorePending || right != rightState) setRight(rightState)
+        pose = next
+        left = holdLeft
+        right = rightState
+        restorePending = false
+    }
+}
+
 internal class BenchSession {
     var grip: GripControl? = null
     var time = 0f
@@ -50,11 +72,20 @@ internal class BenchSession {
     var generation = -1L
     val costSamples = ArrayList<Long>(240)
     var published: PresentFrame? = null
-    var applied = MotoPose()
-    var left = false
-    var right = HandState.FREE
+    val display = BenchDisplay()
+    val applied get() = display.pose
     var rendered: PresentFrame? = null
     var pendingReadback: PresentFrame? = null
+
+    fun reclaimDisplay() {
+        display.invalidate()
+        generation = -1L
+        lastFrameKey = null
+        lastLiveUpdateNs = null
+        published = null
+        rendered = null
+        pendingReadback = null
+    }
 }
 
 internal fun liveOutputIsCurrent(output: BenchOutput, generation: Long, lifetime: BenchLifetime, now: Long) =
@@ -65,6 +96,7 @@ class MotoControlSystem : System() {
         val rig = context.rig() ?: return
         if (rig.nodes.getValue(Node.BIKE).scene != context.scene || rig.isDriving()) return
         val state = rig.session
+        if (state.display.restorePending) return
         val lifetime = rig.lifetime.value
         rig.requestMode.getAndSet(null)?.let { mode ->
             rig.recording.stop()
@@ -180,6 +212,10 @@ class MotoPoseSystem : System() {
             return
         }
         if (rig.isDriving()) return
+        if (state.display.restorePending) {
+            neutralize(rig)
+            return
+        }
         observeCommitted(rig)
         val frame = state.published
         val out = frame?.output
@@ -207,18 +243,11 @@ class MotoPoseSystem : System() {
         }
     }
 
-    private fun setDisplay(rig: MotoRig, pose: MotoPose, holdLeft: Boolean, rightState: HandState) = with(rig.session) {
-        if (applied != pose) {
-            rig.applyPose(pose)
-            applied = pose
+    private fun setDisplay(rig: MotoRig, pose: MotoPose, holdLeft: Boolean, rightState: HandState) {
+        rig.session.display.apply(pose, holdLeft, rightState, rig::applyPose, { rig.markGrip(HandSide.LEFT, it) }) { state ->
+            rig.markGrip(HandSide.RIGHT, state == HandState.GRIP)
+            rig.markRightBrake(state == HandState.LEVER)
         }
-        if (left != holdLeft) rig.markGrip(HandSide.LEFT, holdLeft)
-        if (right != rightState) {
-            rig.markGrip(HandSide.RIGHT, rightState == HandState.GRIP)
-            rig.markRightBrake(rightState == HandState.LEVER)
-        }
-        left = holdLeft
-        right = rightState
     }
 
     private fun write(rig: MotoRig, frame: PresentFrame) = with(rig.session) {

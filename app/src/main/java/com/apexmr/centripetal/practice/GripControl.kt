@@ -9,9 +9,10 @@ internal const val GRIP_SAMPLE_MAX_AGE_NS = 80_000_000L
 private const val DISPLAY_GRIP_LIMIT_M = 0.075f
 private const val GRIP_FIT_LIMIT_M = 0.065f
 private const val GRIP_ENTRY_LIMIT_M = 0.048f
+private const val GRIP_WORKSPACE_RADIUS_M = 0.24f
+private const val GRIP_RELEASE_CURL = 0.35f
 private const val FIST_FINGER_CURL_MIN = 0.80f
 private const val BRAKE_RELEASE_FIST_CURL = 0.86f
-private const val BRAKE_ENTRY_CURL_LIMIT = 0.74f
 private const val DISPLAY_GRIP_GRACE_NS = 100_000_000L
 private const val LEVER_CONTACT_LIMIT_M = 0.045f
 private const val BRAKE_DOCK_PALM_LIMIT_M = 0.065f
@@ -66,11 +67,11 @@ internal data class HandFrame(
 
 internal enum class HandState { FREE, GRIP, LEVER }
 internal enum class HandReason { LOST, STALE, OPEN, FAR, ACQUIRED, FOLLOWING, OFF_TRACK, DISPLAY_OFF_TRACK,
-    DOCKING, DOCKED, SQUEEZING, LEVER_OFF_TRACK }
+    DOCKING, DOCKED, SQUEEZING, LEVER_OFF_TRACK, WORKSPACE_EXIT }
 internal enum class Response { HOLD, SINGLE, SHARED, CONFLICT, TRANSFER }
 internal enum class GripAuthority(val mask: Int) { NONE(0), LEFT(1), RIGHT(2), BOTH(3) }
 
-internal enum class BrakeContact { LANDMARK, LEVER_BODY, GRACE }
+internal enum class BrakeContact { LANDMARK, LEVER_BODY, GRACE, ZERO_HOLD }
 internal data class HandDecision(
     val state: HandState,
     val reason: HandReason,
@@ -104,7 +105,10 @@ internal data class BenchOutput(
     val leftGripTrace: GripRetentionTrace? = null,
     val leftRenderedGripGap: Float? = null,
     val rightRenderedGripGap: Float? = null,
-)
+    val brakeHoldUntilNs: Long? = null,
+) {
+    fun brakeHoldExpired(nowNs: Long) = brakeHoldUntilNs?.let { nowNs >= it } == true
+}
 
 internal class GripControl(
     private val geometry: MotoGeometry, initial: MotoPose = MotoPose(), private val captureBrake: Boolean = false,
@@ -113,17 +117,22 @@ internal class GripControl(
     private val throttleTravel: ThrottleTravel = ThrottleTravel.STANDARD,
     relativeDirection: Boolean = false,
     private val fistReleaseBrake: Boolean = false,
+    private val retainGripInWorkspace: Boolean = false,
+    allowBrakeEntryExtension: Boolean = false,
 ) {
     private val solver = GripSolver(geometry)
+    private val neutralGripPoints = HandSide.entries.map { solver.point(it, MotoPose()) }
     private val relative = if (relativeDirection) {
         require(preferLeftDirection)
         RelativeGripDirection(geometry, solver)
     } else null
     private val rightBrake = RightBrake(geometry)
+    private val rightControl = RightHandControl(fistReleaseBrake, fistReleaseBrake && retainGripInWorkspace)
+    private val brakeEntry = BrakeEntry(allowBrakeEntryExtension)
     private var output = BenchOutput(pose = initial)
     private var lastTime: Long? = null
     private val latches = HandSide.entries.associateWith { Latch() }
-    private val wristThrottle = WristThrottle(throttleTravel, fistReleaseBrake)
+    private val wristThrottle = WristThrottle(throttleTravel)
     private val previousPalms = arrayOfNulls<Meters>(HandSide.entries.size)
     private val handoffOffsets = arrayOfNulls<Meters>(HandSide.entries.size)
     private val displayExceededSince = arrayOfNulls<Long>(HandSide.entries.size)
@@ -142,17 +151,17 @@ internal class GripControl(
         val dt = lastTime?.let { ((nowNs - it) / 1e9f).coerceIn(0.008f, 0.032f) } ?: 0.016f
         lastTime = nowNs
         val window = 5f * dt
-        val closedOnLever = fistReleaseBrake && rightBrake.isDocked &&
+        val closedOnLever = fistReleaseBrake && rightControl.dock != null &&
             fresh?.right?.leastFingerCurl?.let { it >= BRAKE_RELEASE_FIST_CURL } == true
         if (closedOnLever) {
-            rightBrake.detach()
+            rightControl.detach()
             latches.getValue(HandSide.RIGHT).clear()
             if (captureBrake) rightBrakeTrace = BrakeTrace(exit = BrakeExit.FIST_CLOSURE)
         }
-        val followingBrake = rightBrake.isDocked
+        val followingBrake = rightControl.dock != null
         val decisions = HandSide.entries.map { side ->
             val hand = fresh?.get(side)
-            val old = if (side == HandSide.LEFT) output.left else output.right
+            val old = if (side == HandSide.LEFT) output.left else rightControl.decision
             if (side == HandSide.RIGHT && closedOnLever) {
                 val gap = solver.residual(GripSample(side, checkNotNull(hand).palm), displayedBrakePose ?: previous)
                 if (gap <= GRIP_ENTRY_LIMIT_M) HandDecision(HandState.GRIP, HandReason.ACQUIRED, gap)
@@ -167,7 +176,7 @@ internal class GripControl(
             else null
         }
         val previousGrips = (if (output.left.state == HandState.GRIP) 1 else 0) +
-            (if (output.right.state == HandState.GRIP) 2 else 0)
+            (if (rightControl.decision.state == HandState.GRIP) 2 else 0)
         val grips = (if (decisions[0].state == HandState.GRIP) 1 else 0) +
             (if (decisions[1].state == HandState.GRIP) 2 else 0)
         val rightHand = fresh?.right
@@ -203,21 +212,35 @@ internal class GripControl(
             solver.fit(previous, aligned, window, shared = aligned.size == 2)
         }
         val confirmed = decisions.toMutableList()
-        val brakeReading = if ((followingBrake || brakeAcquiredByPull) && rightBrake.isDocked) {
+        val activeDock = rightControl.dock
+        val brakeReading = if ((followingBrake || brakeAcquiredByPull) && activeDock != null) {
             val sample = checkNotNull(fresh)
-            rightBrake.follow(checkNotNull(sample.right), displayedBrakePose ?: target, sample.receivedNs, captureBrake).also {
-                confirmed[HandSide.RIGHT.ordinal] = it.decision
+            val hand = checkNotNull(sample.right)
+            val brakePose = displayedBrakePose ?: target
+            val released = if (rightControl.releasedBrakeCanHold) RightBrake.Released(
+                nowNs, solver.residual(GripSample(HandSide.RIGHT, hand.palm), brakePose) <= BRAKE_DOCK_PALM_LIMIT_M &&
+                    hand.supportingFingersCurl >= BRAKE_REACH_SUPPORT_SEATED,
+            ) else null
+            rightBrake.follow(activeDock, hand, brakePose, sample.receivedNs, captureBrake, released).also {
+                confirmed[HandSide.RIGHT.ordinal] = if (it.contact == null)
+                    HandDecision(HandState.FREE, HandReason.LEVER_OFF_TRACK, it.gap)
+                else HandDecision(HandState.LEVER,
+                    if (it.demand > 0f) HandReason.SQUEEZING else HandReason.DOCKED, it.gap, it.contact)
                 rightBrakeTrace = if (brakeAcquiredByPull) rightBrakeTrace?.copy(
                     landmarkGapM = it.trace?.landmarkGapM, rodGapM = it.trace?.rodGapM,
                     candidateDemand = it.trace?.candidateDemand, exit = it.trace?.exit,
                 ) else it.trace
-                if (!rightBrake.isDocked) latches.getValue(HandSide.RIGHT).clear()
+                if (it.contact == null) {
+                    latches.getValue(HandSide.RIGHT).clear()
+                    rightControl.detach(protectSweep = fistReleaseBrake && retainGripInWorkspace)
+                    if (rightControl.protectClosingSweep) brakeEntry.clear()
+                }
             }
         } else null
         val residuals = HandSide.entries.map { side ->
             fresh?.get(side)?.let { solver.residual(GripSample(side, it.palm), target) }
         }
-        for (side in HandSide.entries) {
+        if (!retainGripInWorkspace) for (side in HandSide.entries) {
             val i = side.ordinal
             val error = residuals[i]
             if (confirmed[i].state != HandState.GRIP || error == null || error <= DISPLAY_GRIP_LIMIT_M) {
@@ -230,6 +253,7 @@ internal class GripControl(
                 confirmed[i] = HandDecision(HandState.FREE, HandReason.DISPLAY_OFF_TRACK, error)
                 displayExceededSince[i] = null
                 latches.getValue(side).clear()
+                if (side == HandSide.RIGHT) brakeEntry.clear()
             }
         }
         val left = confirmed[0]
@@ -263,10 +287,12 @@ internal class GripControl(
         val returnGap = rightRenderedGap ?: if (fistReleaseBrake)
             renderedGripGap(HandSide.RIGHT, rightHand, previous) else null
         val returnLimit = if (fistReleaseBrake) BRAKE_DOCK_PALM_LIMIT_M else GRIP_ENTRY_LIMIT_M
-        val throttle = wristThrottle.advance(fresh, right, phase, brakeReading?.demand ?: 0f,
-            returnGap?.let { it <= returnLimit }, closedOnLever, allowThrottleRecenter, requireThrottleRecenter)
-        val leftTravel = travel(HandSide.LEFT, fresh?.left, left, output.left, target)
         val rightTravel = brakeReading?.demand ?: 0f
+        val handoff = rightControl.commit(fresh, right, rightTravel, returnGap?.let { it <= returnLimit },
+            phase != null, allowThrottleRecenter && !requireThrottleRecenter, closedOnLever)
+        val throttle = wristThrottle.advance(fresh, rightControl.decision.state, phase, handoff,
+            allowThrottleRecenter, requireThrottleRecenter)
+        val leftTravel = travel(HandSide.LEFT, fresh?.left, left, output.left, target)
         val leftLatch = latches.getValue(HandSide.LEFT)
         val trigger = leftTravel >= 0.55f && !leftLatch.fired
         if (trigger) leftLatch.fired = true
@@ -274,10 +300,15 @@ internal class GripControl(
             leftLever = leftTravel * geometry.leverTravel,
             rightLever = rightTravel * geometry.leverTravel,
         )
+        val releasedRod = if (captureBrake && fistReleaseBrake && rightHand != null && rightBrakeTrace != null)
+            geometry.rightLeverSpan((displayedBrakePose ?: previous).copy(rightLever = 0f))
+        else null
         val brakeTrace = rightBrakeTrace?.copy(
             indexCurl = rightHand?.indexCurl, intermediateRad = rightHand?.indexBends?.intermediateRad,
             distalRad = rightHand?.indexBends?.distalRad, reaching = rightHand?.reachingLever,
             supportCurl = rightHand?.supportingFingersCurl,
+            tipToReleasedRodM = rightHand?.finger?.let { releasedRod?.distanceTo(it) },
+            distalToReleasedRodM = rightHand?.indexDistal?.let { releasedRod?.distanceTo(it) },
         )
         val gripTrace = displayedBrakePose?.takeIf { fresh?.left != null }?.let {
             GripRetentionTrace(solver.point(HandSide.LEFT, previous), solver.point(HandSide.LEFT, it),
@@ -285,12 +316,12 @@ internal class GripControl(
                     decisions[0].reason == HandReason.FOLLOWING || decisions[0].reason == HandReason.OFF_TRACK
                 })
         }
-        output = BenchOutput(nowNs, input?.sourceTime, pose, left, right, throttle.demand, rightTravel,
+        output = BenchOutput(nowNs, input?.sourceTime, pose, left, rightControl.decision, throttle.demand, rightTravel,
             trigger, response, throttle.awaitingZero, throttle.twist, residuals[0], residuals[1], brakeTrace,
             GripAuthority.entries[actualDirectionMask], reacquisitionPose,
             throttle.event, throttle.zero, gripTrace,
             renderedGripGap(HandSide.LEFT, fresh?.left, displayedBrakePose),
-            rightRenderedGap)
+            rightRenderedGap, brakeReading?.holdUntilNs)
         return output
     }
 
@@ -307,13 +338,14 @@ internal class GripControl(
                 splitReachNeedsRelease = true
             latch.clear()
             if (side == HandSide.RIGHT) {
-                if (captureBrake && rightBrake.isDocked) rightBrakeTrace = BrakeTrace(exit = BrakeExit.HAND_UNAVAILABLE)
-                rightBrake.detach()
+                brakeEntry.clear()
+                if (captureBrake && rightControl.dock != null) rightBrakeTrace = BrakeTrace(exit = BrakeExit.HAND_UNAVAILABLE)
+                rightControl.detach()
             }
             return HandDecision(HandState.FREE, missing)
         }
         if (side == HandSide.RIGHT && !hand.reachingLever) splitReachNeedsRelease = false
-        if (side == HandSide.RIGHT && rightBrake.isDocked) return old
+        if (side == HandSide.RIGHT && rightControl.dock != null) return old
         val leverPose = if (side == HandSide.RIGHT) display ?: pose else pose
         val released = geometry.leverContact(side, leverPose, 0f)
         val fraction = if (old.state == HandState.LEVER) latch.contactFraction else hand.closestIndexFraction(released)
@@ -338,6 +370,16 @@ internal class GripControl(
         val fist = hand.leastFingerCurl?.let { it >= FIST_FINGER_CURL_MIN } ?: (curl >= 0.60f)
         val gripReady = !maintaining && fist && visibleError <= GRIP_ENTRY_LIMIT_M
         fun gripDecision(): HandDecision {
+            if (maintaining && retainGripInWorkspace) {
+                if (hand.curl <= GRIP_RELEASE_CURL && hand.supportingFingersCurl <= GRIP_RELEASE_CURL)
+                    return HandDecision(HandState.FREE, HandReason.OPEN)
+                // Follow cockpit roll, but keep the operating space independent of handlebar steer.
+                val palm = hand.palm.rotated(Meters(z = 1f), -(display ?: pose).roll)
+                val distance = (palm - neutralGripPoints[side.ordinal]).length()
+                return if (distance <= GRIP_WORKSPACE_RADIUS_M)
+                    HandDecision(HandState.GRIP, HandReason.FOLLOWING, visibleError)
+                else HandDecision(HandState.FREE, HandReason.WORKSPACE_EXIT, distance)
+            }
             if ((maintaining && curl < 0.45f) || (!maintaining && !fist))
                 return HandDecision(HandState.FREE, HandReason.OPEN)
             if (!maintaining)
@@ -381,18 +423,17 @@ internal class GripControl(
             }
             val inside = contact?.let { it.distance <= geometry.rightLeverInradius + BRAKE_BODY_DOCK_GAP_M }
             val entryFraction = contact?.let { if (hand.indexDistal == null) 1f else it.otherFraction }
-            val outsideAt = latch.brakeOutsideAt
-            val dock = inside == true && palmNearRod && outsideAt != null &&
-                now - outsideAt in 1..GRIP_SAMPLE_MAX_AGE_NS &&
-                hand.indexCurl < BRAKE_ENTRY_CURL_LIMIT && hand.supportingFingersCurl >= BRAKE_REACH_SUPPORT_SEATED
-            latch.brakeOutsideAt = now.takeIf { inside == false && palmNearRod }
+            rightControl.observeApproach(palmNearRod, inside != null)
+            val dock = brakeEntry.advance(now, inside, palmNearRod, hand.indexCurl,
+                hand.supportingFingersCurl >= BRAKE_REACH_SUPPORT_SEATED,
+                maintaining && rightGrip?.state == HandState.GRIP, rightControl.protectClosingSweep)
             if (captureBrake) rightBrakeTrace = BrakeTrace(
                 canDock = dock, dockFrames = if (dock) 1 else 0, releasedGapM = dockError,
                 contactFraction = entryFraction, neutralCurl = hand.indexCurl.takeIf { dock },
                 gripIndexPeak = latch.gripIndexPeak, extensionReady = extensionReady, approachRodGapM = contact?.distance,
             )
             if (dock) {
-                rightBrake.attach(hand.indexCurl, checkNotNull(entryFraction), curve = BrakeCurve.FIST_RELEASE)
+                rightControl.attach(RightBrake.Dock(hand.indexCurl, checkNotNull(entryFraction), BrakeCurve.FIST_RELEASE, null))
                 return HandDecision(HandState.LEVER, HandReason.DOCKED, leverError)
             }
             return checkNotNull(rightGrip)
@@ -442,7 +483,7 @@ internal class GripControl(
             if (side == HandSide.RIGHT) {
                 val supportCeiling = if (splitDock) support + BRAKE_REACH_SUPPORT_CLOSURE else null
                 if (splitDock) splitReachNeedsRelease = true
-                rightBrake.attach(neutral, attachmentFraction, supportCeiling)
+                rightControl.attach(RightBrake.Dock(neutral, attachmentFraction, BrakeCurve.LINEAR, supportCeiling))
                 brakeAcquiredByPull = pulled
             } else latch.contactFraction = attachmentFraction
             return HandDecision(HandState.LEVER, HandReason.DOCKED, leverError)
@@ -493,7 +534,6 @@ internal class GripControl(
         var fired = false
         var gripIndexPeak: Float? = null
         var brakeTouch: BrakeTouch? = null
-        var brakeOutsideAt: Long? = null
         fun clear() {
             dockFrames = 0
             splitReachFrames = 0
@@ -502,7 +542,6 @@ internal class GripControl(
             fired = false
             gripIndexPeak = null
             brakeTouch = null
-            brakeOutsideAt = null
         }
     }
 }

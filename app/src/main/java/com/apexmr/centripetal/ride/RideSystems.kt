@@ -4,12 +4,15 @@ import android.content.res.AssetManager
 import android.os.SystemClock
 import android.util.Log
 import com.apexmr.centripetal.practice.BASE_GRIP_WIDTH
+import com.apexmr.centripetal.practice.BrakeHeight
+import com.apexmr.centripetal.practice.MotoGeometry
 import com.apexmr.centripetal.practice.MotoPose
 import com.apexmr.centripetal.practice.MotoRig
 import com.apexmr.centripetal.practice.Node
 import com.apexmr.centripetal.practice.applyPose
 import com.apexmr.centripetal.practice.markGrip
 import com.apexmr.centripetal.practice.markRightBrake
+import com.apexmr.centripetal.practice.placeRightBrake
 import com.apexmr.centripetal.practice.HandSide
 import com.apexmr.centripetal.practice.transform
 import com.pico.spatial.core.container.SpatialViewContent
@@ -39,6 +42,7 @@ internal data class RideStatus(
     val liveInput: RideInput? = null,
     val handFeedback: Pair<RideHandFeedback, RideHandFeedback>? = null,
     val fullLoop: Boolean = false,
+    val brakeHeight: BrakeHeight? = null,
 )
 
 internal class RideRepository(private val assets: AssetManager, private val filesDir: File) {
@@ -48,25 +52,34 @@ internal class RideRepository(private val assets: AssetManager, private val file
     private fun loadTrack(stem: String) = assets.open("ride/$stem.tsv").reader().use(RideTrack::read)
 
     fun mount(content: SpatialViewContent, rig: MotoRig, replay: RideReplay?,
-              status: MutableStateFlow<RideStatus?>, observation: ObservationMode?, fullLoop: Boolean): MountedRide {
+              status: MutableStateFlow<RideStatus?>, observation: ObservationMode?, fullLoop: Boolean,
+              brakeHeight: BrakeHeight): MountedRide {
         val track = if (fullLoop) loop else t1
         val stem = if (fullLoop) "rejoin-loop" else "rejoin-p2c"
         val physics = RidePhysics(track)
+        val activeBrakeHeight = brakeHeight.takeIf {
+            fullLoop && replay == null && observation == ObservationMode.LIVE &&
+                rig.geometry.gripWidth == BASE_GRIP_WIDTH
+        }
+        val layout = activeBrakeHeight?.let { MotoGeometry(rig.geometry.gripWidth, it.dropM) } ?: rig.geometry
         val observer = observation?.let {
             require(it != ObservationMode.CAPTURE || rig.geometry.gripWidth == BASE_GRIP_WIDTH)
             require(it != ObservationMode.FAULTS || replay == RideReplay.FALL)
-            RideObserver(it, rig.geometry, filesDir, replay, fullLoop)
+            RideObserver(it, layout, filesDir, replay, fullLoop)
         }
         val world = assets.openFd("ride/$stem.glb").use { Entity.load(it, ModelFormat.GLTF) }
         try {
             world.setName(stem.replace('-', '_') + "_world")
-            val session = RideSession(rig, world, track, physics, replay, status, filesDir, observer)
+            val session = RideSession(rig, world, track, physics, replay, status, filesDir, observer, layout, activeBrakeHeight)
             session.renderWorld()
             content.addEntity(world)
+            if (layout !== rig.geometry) rig.placeRightBrake(layout)
             rig.placement.components.set(session)
-            status.value = RideStatus(replay, fullLoop = fullLoop)
+            status.value = RideStatus(replay, fullLoop = fullLoop, brakeHeight = activeBrakeHeight)
             return MountedRide(content, session)
         } catch (failure: Exception) {
+            if (layout !== rig.geometry)
+                runCatching { rig.placeRightBrake(rig.geometry) }.onFailure(failure::addSuppressed)
             runCatching { content.removeEntity(world) }.onFailure(failure::addSuppressed)
             runCatching { world.destroy() }.onFailure(failure::addSuppressed)
             throw failure
@@ -80,18 +93,29 @@ internal class MountedRide(private val content: SpatialViewContent, private val 
     fun pauseHeadTrace() { session.headTrace?.stop() }
 
     fun close() {
+        var failure: Exception? = null
+        fun cleanup(action: () -> Unit) {
+            try {
+                action()
+            } catch (error: Exception) {
+                failure?.addSuppressed(error) ?: run { failure = error }
+            }
+        }
         synchronized(session) {
             session.active = false
-            pauseHeadTrace()
-            if (session.replay == null) session.saveEvidence()
+            cleanup(::pauseHeadTrace)
+            if (session.replay == null) cleanup { session.saveEvidence() }
         }
-        if (session.rig.placement.valid) session.rig.placement.components.remove(RideSession::class.java)
-        try {
-            content.removeEntity(session.world)
-        } finally {
-            session.world.destroy()
-            session.status.value = null
+        val rig = session.rig
+        if (rig.placement.valid) {
+            rig.session.reclaimDisplay()
+            if (session.layout !== rig.geometry) cleanup { rig.placeRightBrake(rig.geometry) }
+            cleanup { rig.placement.components.remove(RideSession::class.java) }
         }
+        cleanup { content.removeEntity(session.world) }
+        cleanup { session.world.destroy() }
+        session.status.value = null
+        failure?.let { throw it }
     }
 }
 
@@ -106,6 +130,8 @@ internal class RideSession(
     val status: MutableStateFlow<RideStatus?>,
     val filesDir: File,
     val observer: RideObserver?,
+    val layout: MotoGeometry,
+    val brakeHeight: BrakeHeight?,
 ) : Component() {
     @Volatile var active = true
     var pending = emptyList<ReplayTick>()
@@ -277,12 +303,12 @@ class RidePresentationSystem : System() {
         }
         session.displayedTick = state.tick
         session.renderWorld()
-        val pose = state.displayPose(rig.geometry)
+        val pose = state.displayPose(session.layout)
         rig.applyPose(pose)
         session.displayedPose = pose
         session.status.value = RideStatus(session.replay, state.phase, (state.speed * 3.6).roundToInt(),
             state.surface, state.tick >= session.duration, state.resetTransition(),
-            state.input.takeIf { session.replay == null }, session.handFeedback, session.track.closed)
+            state.input.takeIf { session.replay == null }, session.handFeedback, session.track.closed, session.brakeHeight)
     }
 }
 
